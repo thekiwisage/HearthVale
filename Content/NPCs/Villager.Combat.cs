@@ -1,0 +1,177 @@
+using System;
+using HearthVale.Common.Villages;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Terraria;
+using Terraria.Audio;
+using Terraria.GameContent;
+using Terraria.ID;
+
+namespace HearthVale.Content.NPCs
+{
+	/// <summary>What a villager fights with. The item is only what is drawn in their hand.</summary>
+	/// <param name="Delay">Ticks between blows or shots.</param>
+	public readonly record struct Weapon(int Item, int Damage, int Delay);
+
+	public abstract partial class Villager
+	{
+		private const int FirstSwingFrame = 9;
+		private const int SwingFrames = 3;
+		private const int AimFrame = 10;
+		private const int SwingTime = 24;
+		private const float Reach = 56f;
+		private const float ArrowSpeed = 11f;
+		// Someone this much higher or lower cannot be walked up to.
+		private const float MaxClimb = 80f;
+		private const float HardmodeDamage = 2.5f;
+
+		// The near fist in each swing frame, in art pixels from the frame's top left. Set by Tools/Make-Sprites.ps1.
+		private static readonly Vector2[] Fists = { new(13.5f, 9), new(5.5f, 15), new(6, 19) };
+
+		private int cooldown;
+		private int swingTimer;
+		private int swingLength;
+		private int heldItem;
+		private bool aiming;
+		private float aimRotation;
+
+		// Set while standing toe to toe with something: which way to face. 0 when not.
+		private int fightingDirection;
+
+		/// <summary>Also the tool shown while working.</summary>
+		protected abstract Weapon Melee { get; }
+
+		/// <summary>Used on anything out of arm's reach. Null for villagers who only fight up close.</summary>
+		protected virtual Weapon? Bow => null;
+
+		/// <summary>How far away a monster can be before this villager goes for it, in tiles. Most only defend themselves.</summary>
+		protected virtual int Sight => 9;
+
+		/// <summary>Plays the tool-swinging animation once.</summary>
+		public void ShowWork() => Swing(Melee.Item);
+
+		private void Swing(int item)
+		{
+			if (swingTimer > 0)
+				return;
+			heldItem = item;
+			aiming = false;
+			swingTimer = swingLength = SwingTime;
+		}
+
+		/// <summary>Deals with the nearest monster in sight. Returns false if there is none worth stopping for.</summary>
+		private bool Fight(VillageState village)
+		{
+			fightingDirection = 0;
+			if (cooldown > 0)
+				cooldown--;
+
+			NPC foe = FindFoe();
+			if (foe == null)
+				return false;
+
+			int direction = foe.Center.X > NPC.Center.X ? 1 : -1;
+			float distance = NPC.Distance(foe.Hitbox.ClosestPointInRect(NPC.Center));
+
+			if (distance <= Reach) {
+				Stand(direction);
+				if (cooldown == 0) {
+					cooldown = Melee.Delay;
+					swingTimer = 0;
+					Swing(Melee.Item);
+					SoundEngine.PlaySound(SoundID.Item1, NPC.Center);
+					foe.SimpleStrikeNPC(ScaledDamage(Melee), direction, knockBack: 5f, noPlayerInteraction: true);
+				}
+				return true;
+			}
+
+			if (Bow is Weapon bow) {
+				Stand(direction);
+				if (cooldown == 0) {
+					cooldown = bow.Delay;
+					Shoot(bow, foe, distance);
+				}
+				return true;
+			}
+
+			// Defend the village, but do not get drawn away from it.
+			int x = foe.Center.ToTileCoordinates().X;
+			if (Math.Abs(foe.Center.Y - NPC.Center.Y) > MaxClimb || x < village.Left || x > village.Right)
+				return false;
+			MoveToward(foe.Center.X, chasing: true);
+			return true;
+		}
+
+		private NPC FindFoe()
+		{
+			NPC foe = null;
+			float nearest = Sight * 16;
+			foreach (NPC npc in Main.ActiveNPCs) {
+				float distance = npc.Distance(NPC.Center);
+				if (distance < nearest && npc.CanBeChasedBy(NPC) && Collision.CanHitLine(NPC.position, NPC.width, NPC.height, npc.position, npc.width, npc.height)) {
+					foe = npc;
+					nearest = distance;
+				}
+			}
+			return foe;
+		}
+
+		private void Stand(int direction)
+		{
+			StandStill();
+			travelDirection = 0;
+			fightingDirection = NPC.direction = direction;
+		}
+
+		private void Shoot(Weapon bow, NPC foe, float distance)
+		{
+			// Lead the target a little, and allow for the arrow's drop over long shots.
+			float time = distance / ArrowSpeed;
+			float drop = MathF.Pow(Math.Max(0, time - 15), 2) * 0.05f;
+			Vector2 velocity = NPC.DirectionTo(foe.Center + foe.velocity * time * 0.6f - new Vector2(0, drop)) * ArrowSpeed;
+
+			heldItem = bow.Item;
+			aiming = true;
+			aimRotation = velocity.ToRotation();
+			swingTimer = swingLength = SwingTime;
+			SoundEngine.PlaySound(SoundID.Item5, NPC.Center);
+
+			Projectile arrow = Projectile.NewProjectileDirect(NPC.GetSource_FromAI(), NPC.Center, velocity, ProjectileID.WoodenArrowFriendly, ScaledDamage(bow), 3f, Main.myPlayer);
+			arrow.npcProj = true;
+			arrow.noDropItem = true;
+		}
+
+		private static int ScaledDamage(Weapon weapon) => (int)(weapon.Damage * (Main.hardMode ? HardmodeDamage : 1));
+
+		private int SwingFrame() =>
+			aiming ? AimFrame : FirstSwingFrame + Math.Min(SwingFrames - 1, (int)(SwingProgress * SwingFrames));
+
+		private float SwingProgress => 1 - swingTimer / (float)swingLength;
+
+		public override void PostDraw(SpriteBatch spriteBatch, Vector2 screenPos, Color drawColor)
+		{
+			if (swingTimer <= 0 || heldItem <= 0)
+				return;
+
+			Main.instance.LoadItem(heldItem);
+			Texture2D texture = TextureAssets.Item[heldItem].Value;
+			int facing = NPC.spriteDirection;
+
+			// The art faces left and is mirrored to face right. Frames are drawn 4 pixels below the hitbox.
+			Vector2 fist = Fists[SwingFrame() - FirstSwingFrame];
+			var hand = new Vector2(NPC.Center.X + (10 - fist.X) * 2 * facing, NPC.Bottom.Y + 4 + NPC.gfxOffY - (28 - fist.Y) * 2) - screenPos;
+
+			if (aiming) {
+				spriteBatch.Draw(texture, hand, null, drawColor, aimRotation, texture.Size() / 2, NPC.scale,
+					facing == 1 ? SpriteEffects.None : SpriteEffects.FlipVertically, 0f);
+				return;
+			}
+
+			// Item art points up and away from its bottom corner, which is where the hand goes.
+			float rotation = MathHelper.Lerp(-1.3f, 1.4f, SwingProgress) * facing;
+			var grip = new Vector2(facing == 1 ? 4 : texture.Width - 4, texture.Height - 4);
+			spriteBatch.Draw(texture, hand, null, drawColor, rotation, grip, NPC.scale,
+				facing == 1 ? SpriteEffects.None : SpriteEffects.FlipHorizontally, 0f);
+		}
+	}
+}

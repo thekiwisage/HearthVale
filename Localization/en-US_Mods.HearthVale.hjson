@@ -4,13 +4,192 @@ NPCs: {
 	Reeve.DisplayName: Reeve
 	Mason.DisplayName: Mason
 	Farmer.DisplayName: Farmer
+	Woodcutter.DisplayName: Woodcutter
+	Quarrier.DisplayName: Quarrier
+	Merchant.DisplayName: Trader
+	Blacksmith.DisplayName: Blacksmith
+	Guard.DisplayName: Guard
+	Priest.DisplayName: Priest
+}
+
+Items: {
+	Denier: {
+		DisplayName: Denier
+		Tooltip: Hearthvale's silver penny
+		Currency: deniers
+	}
+
+	ArmingSword: {
+		DisplayName: Norman Arming Sword
+		Tooltip: Plain, balanced, and made to last
+	}
+
+	KiteShield: {
+		DisplayName: Kite Shield
+		Tooltip: Grants immunity to knockback
+	}
+
+	BuildersSeal: {
+		DisplayName: Builders' Seal
+		Tooltip: Pressed into every contract for the Dungeon. The reeve will want this.
+	}
+
+	FoundersKeystone: {
+		DisplayName: Founders' Keystone
+		Tooltip: The first stone laid in the Dungeon. The reeve will want this.
+	}
+}
+
+Buildings: {
+	Hall: Hall
+	Cottage: Cottage
+	Lodge: Quarry Lodge
+	Farmstead: Farmstead
+	Market: Market Stall
+	Smithy: Smithy
+	Watchtower: Watchtower
+	Chapel: Chapel
+}
+
+Ranks: {
+	Outlaw: Outlaw
+	Distrusted: Distrusted
+	Stranger: Stranger
+	Friend: Friend
+	Trusted: Trusted
+	Kin: Kin
+}
+
+Conditions: {
+	Friend: When Hearthvale counts you a Friend
+	Trusted: When Hearthvale counts you Trusted
+	Kin: When Hearthvale counts you as Kin
+}
+
+Buttons: {
+	Quests: Quests
+	Accept: Accept
+	HandIn: Hand in
+	Sell: Sell materials
+}
+
+Village: {
+	Started: Hearthvale has broken ground on a new {0}.
+	Finished: The {0} is finished. {1} the {2} has moved in.
+	Replacement: "{0} has come to Hearthvale as the new {1}."
+	Death: "{0} the {1} has died."
+	RankChanged: Hearthvale now regards you as: {0}.
+	Vandalism: The villagers saw you damage their property.
+	ErrandReady: "{0}: done. Return to the reeve."
+	ErrandExpired: "{0}: you ran out of time."
+	Building: We are building a {0}. Come and watch it rise.
+	Saving: Next we want a {0}. So far: {1}/{2} wood, {3}/{4} stone.
+	NoRoom: We want to build a {0}, but there is no clear ground for it. We are looking further out.
+	AllBuilt: Every building we dreamed of is standing. I hardly know what to do with myself.
+	Standing: Your Standing: {0} ({1})
+	NothingToSell: You have nothing we need. {0}
+	Needs: We would buy up to {0} wood, {1} stone and {2} food. Cooked meals count for five. Favorited items stay in your pack.
+	WellStocked: Our stores are full for now.
+	Sold: Received {0} wood, {1} stone and {2} food. Here is {3} deniers for your trouble.
+	QuestAccepted: Good. Come back when it is done.
+	OutlawQuests: I have no work for an outlaw. Sell us materials we need, and folk may begin to forgive.
+	OutlawTrade: Your money is no good here. Make things right with the reeve first.
+	NoQuests: Nothing more today. Come back tomorrow.
+	Reward: Reward: {0} deniers, {1} Standing
+	DaysLeft: ({0} days left)
+}
+
+Quests: {
+	FirstRoof: {
+		Title: A Second Roof
+		Offer: One hall cannot hold a village. Help us raise a cottage. Sell me wood and stone and it will go up sooner.
+		Thanks: Two roofs. That is a village, near enough. You have our thanks.
+	}
+
+	Seal: {
+		Title: The Builders' Seal
+		Offer: Our forebears built the Dungeon, and signed for it with a seal. Skeletons underground still carry their things. Bring the seal home.
+		Thanks: Look at the wear on it. My family pressed this into wax for a hundred years.
+	}
+
+	OldKeeper: {
+		Title: The Old Man's Curse
+		Offer: The old man at the Dungeon gate was our last steward. Something took hold of him. Go at night and end Skeletron's hold on him.
+		Thanks: Then he is free, and the gate is open. I had stopped hoping.
+	}
+
+	Keystone: {
+		Title: The Founders' Keystone
+		Offer: Somewhere in those halls is the first stone our people ever laid. The dead there will not give it up kindly. Find it.
+		Thanks: We will set it over the hall door. We were builders before we were anything else.
+	}
+
+	DeepFire: {
+		Title: What the Dungeon Was For
+		Offer: I will tell you the truth. The Dungeon was a lock, and what it guarded sleeps at the bottom of the world. Face the Wall of Flesh before it wakes on its own.
+		Thanks: So it is done, and the world is changed for it. Whatever comes next, you have a home here.
+	}
+
+	Gel: {
+		Title: Lamp Oil
+		Offer: Our torches burn through gel faster than we can gather it. Bring {0}.
+		Thanks: That will keep the nights bright.
+	}
+
+	Mushrooms: {
+		Title: Something for the Pot
+		Offer: The stew is mostly water. Bring {0} mushrooms.
+		Thanks: You will be popular at supper.
+	}
+
+	Daybloom: {
+		Title: Flowers for the Sick
+		Offer: We need {0} dayblooms for poultices.
+		Thanks: These are lovely. It is almost a shame to boil them.
+	}
+
+	Cobwebs: {
+		Title: Thread
+		Offer: Our clothes are more patch than cloth. Bring {0} cobwebs to spin.
+		Thanks: Sticky, but it will do.
+	}
+
+	Iron: {
+		Title: Nails and Hinges
+		Offer: Doors want hinges. Bring {0} iron or lead bars.
+		Thanks: Good metal. No more doors falling on people.
+	}
+
+	Slimes: {
+		Title: Slimes in the Crops
+		Offer: Slimes are flattening the fields. Deal with {0} of them.
+		Thanks: The crops thank you. So do I.
+	}
+
+	Zombies: {
+		Title: Restless Nights
+		Offer: The dead keep trying our doors. Put down {0} zombies.
+		Thanks: We slept through the night. The whole night!
+	}
+
+	DemonEyes: {
+		Title: Watched
+		Offer: Eyes in the dark, always looking in. Bring down {0} demon eyes.
+		Thanks: I feel less looked at already.
+	}
+
+	Skeletons: {
+		Title: Old Bones
+		Offer: The quarry keeps breaking into tombs. Clear out {0} skeletons below.
+		Thanks: Let us hope they stay down this time.
+	}
 }
 
 Dialogue: {
 	Reeve: {
-		0: Welcome to Hearthvale, traveler. It is one hall today. Give us time.
+		0: Welcome to Hearthvale, traveler.
 		1: Our forebears raised the great Dungeon. We mean to build something kinder.
-		2: Someone must keep the accounts, even when there is nothing yet to count.
+		2: Someone must keep the accounts. It is always me.
 	}
 
 	Mason: {
@@ -22,6 +201,42 @@ Dialogue: {
 	Farmer: {
 		0: The soil is honest here. Slimes are another matter.
 		1: If the moon rises red, get indoors. That's all the wisdom I have.
-		2: One good harvest and we'll have mouths enough to fill a second house.
+		2: One good harvest and we'll have mouths enough to fill another house.
+	}
+
+	Woodcutter: {
+		0: The trees grow back faster than you'd think.
+		1: Swing with your hips, not your shoulders. Free advice.
+		2: I once felled a tree and a whole nest of slimes came down with it.
+	}
+
+	Quarrier: {
+		0: You get to like the quiet down there. Then it stops being quiet.
+		1: Every stone in that lodge, I carried up myself.
+		2: If you hear chewing while you dig, dig somewhere else.
+	}
+
+	Merchant: {
+		0: Deniers only, friend. Your copper is no use to us out here.
+		1: Be good to the village and the village's prices will be good to you.
+		2: I came for a week. That was some time ago.
+	}
+
+	Blacksmith: {
+		0: Speak up! Years at the anvil.
+		1: A sword is just a very ambitious nail.
+		2: I keep the best pieces back for people we trust.
+	}
+
+	Guard: {
+		0: All quiet. I don't trust it.
+		1: The helmet works. Ask me how I know.
+		2: Bow for the far ones, sword for the near ones. The trick is noticing which is which.
+	}
+
+	Priest: {
+		0: Rest a while. Wounds close faster among friends.
+		1: We pray for those still walking the Dungeon's halls.
+		2: Red moons, green goblins, and still the bread rises. That is enough for me.
 	}
 }

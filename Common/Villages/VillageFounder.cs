@@ -127,42 +127,38 @@ namespace HearthVale.Common.Villages
 
 		private static VillageState Found(int center, int ground)
 		{
-			Blueprint hall = Blueprint.Hall;
-			var area = new Rectangle(center - hall.Width / 2, ground - hall.Height + 1, hall.Width, hall.Height);
+			Blueprint plan = Blueprint.Hall;
+			var hall = new Building {
+				Plan = plan.Key,
+				Position = new Point(center - plan.Width / 2, ground - plan.Height + 1),
+				Apron = Apron,
+				Complete = true
+			};
 
-			LevelGround(area, ground);
-			hall.PlaceAll(area.X, area.Y);
+			LevelGround(hall.Area, ground);
+			Blueprint.PlaceAll(hall);
 
 			var village = new VillageState {
 				Left = center - ClaimHalfWidth,
 				Right = center + ClaimHalfWidth,
-				Hall = area
+				Buildings = { hall }
 			};
-			foreach (Profession profession in Enum.GetValues<Profession>()) {
-				village.Villagers.Add(new VillagerRecord {
-					Id = village.Villagers.Count,
-					Name = VillagerNames.PickUnused(village.Villagers),
-					Profession = profession
-				});
-			}
+			village.Settle(Profession.Reeve, 0);
+			village.Settle(Profession.Mason, 0);
+			village.Settle(Profession.Farmer, 0);
+			village.EnsureGuard();
 			return village;
 		}
 
 		/// <summary>Flattens the hall's plot and grades one tile per column on either side so it can be walked up to.</summary>
 		private static void LevelGround(Rectangle area, int ground)
 		{
-			Tile sample = Main.tile[area.Center.X, FindSurface(area.Center.X)];
-			ushort top = sample.TileType;
-			ushort fill = top;
-			if (TileID.Sets.Grass[top])
-				fill = top == TileID.JungleGrass ? TileID.Mud : TileID.Dirt;
-			else if (TileID.Sets.Falling[top])
-				top = fill = TileID.HardenedSand;
+			(ushort top, ushort fill) = Terrain.SoilLike(Main.tile[area.Center.X, FindSurface(area.Center.X)]);
 
 			for (int x = area.Left - Apron; x < area.Right + Apron; x++) {
-				int outside = Math.Max(0, Math.Max(area.Left - x, x - area.Right + 1));
-				int clearBelow = ground - outside; // Remove hills above this row...
-				int fillFrom = ground + outside;   // ...and raise hollows up to this one.
+				int slope = Terrain.SlopeAt(area, x);
+				int clearBelow = ground - slope; // Remove hills above this row...
+				int fillFrom = ground + slope;   // ...and raise hollows up to this one.
 
 				for (int y = area.Top - 4; y < clearBelow; y++) {
 					// KillTile takes a tree down whole instead of leaving its crown floating.
