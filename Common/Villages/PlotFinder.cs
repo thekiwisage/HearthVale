@@ -27,6 +27,10 @@ namespace HearthVale.Common.Villages
 			return row;
 		}
 
+		/// <summary>Picks a plot for a building, or for its narrower design if there is no room for the usual one. Null if neither fits.</summary>
+		public static Building TryFindAny(VillageState village, Blueprint plan) =>
+			TryFind(village, plan) ?? (plan.Narrower is Blueprint narrower ? TryFind(village, narrower) : null);
+
 		/// <summary>Picks the plot nearest the hall, going a little further for flat ground. Null if nothing fits.</summary>
 		/// <param name="suits">Any further demands on where the middle of the ground floor may be.</param>
 		public static Building TryFind(VillageState village, Blueprint plan, Func<Point, bool> suits = null)
@@ -109,7 +113,7 @@ namespace HearthVale.Common.Villages
 					bool aboveGround = y < heights[x - first];
 					if (tile.LiquidAmount > 0
 						|| tile.HasTile && !Terrain.IsNatural(tile) && !Decor.IsOurs(tile)
-						|| aboveGround && tile.WallType is not (WallID.None or WallID.WoodenFence)
+						|| aboveGround && tile.WallType != WallID.None && !Blueprint.IsFence(tile.WallType)
 						|| village.IsPlayerPlaced(x, y))
 						return null;
 				}

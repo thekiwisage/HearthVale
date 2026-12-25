@@ -114,10 +114,27 @@ namespace HearthVale.Common.Villages
 		{
 			Point? shared = null;
 			// The top first: level it and cover it, so that nobody passing by falls in.
-			for (int x = Mouth.X; x < Mouth.X + Width; x++) {
-				for (int y = Mouth.Y - Headroom; y <= Mouth.Y; y++) {
+			for (int x = Mouth.X - 1; x <= Mouth.X + Width; x++) {
+				bool isEdge = x < Mouth.X || x == Mouth.X + Width;
+				for (int y = Mouth.Y - Headroom; y <= (isEdge ? Mouth.Y - 1 : Mouth.Y); y++) {
 					Tile tile = Main.tile[x, y];
-					if (!tile.HasTile || Terrain.IsFlimsy(tile) || IsOurs(tile))
+					// Nobody looks after the fences and lamps of a road that used to run here.
+					if (y < Mouth.Y) {
+						Decor.RemoveFence(village, x, y);
+						// It may have run higher up.
+						if (isEdge)
+							Decor.RemoveLamp(village, x, y + 1);
+					}
+					// A road may have crossed here on a bridge, and roads end at the edges, so nobody else levels those.
+					bool isLeftover = tile.HasTile && (tile.TileType == TileID.Platforms || isEdge && Terrain.IsGround(tile) && Terrain.IsNatural(tile));
+					if (y < Mouth.Y && isLeftover && !village.IsPlayerPlaced(x, y) && !village.IsSupport(x, y) && !Terrain.HoldsFitting(village, x, y)) {
+						Construction.Dig(village, x, y);
+						continue;
+					}
+					if (isEdge || !tile.HasTile || Terrain.IsFlimsy(tile) || IsOurs(tile))
+						continue;
+					// A torch of the player's stands on it. A block will do as a cover.
+					if (!village.IsPlayerPlaced(x, y) && Terrain.HoldsFitting(village, x, y))
 						continue;
 					if (CanDig(village, x, y)) {
 						if (!IsTaken(new Point(x, y), digger))
@@ -130,6 +147,7 @@ namespace HearthVale.Common.Villages
 						Close(village, x, y);
 					return null;
 				}
+				// Leaves the edges alone.
 				Cover(new Point(x, Mouth.Y));
 				Terrain.ClearEarthWalls(x, Mouth.Y, Headroom);
 			}
@@ -159,7 +177,7 @@ namespace HearthVale.Common.Villages
 				}
 				for (int x = Mouth.X; x < Mouth.X + Width; x++) {
 					Tile tile = Main.tile[x, row];
-					if (!tile.HasTile || Terrain.IsFlimsy(tile) || IsOurs(tile) || IsWorthLeaving(village, x, row))
+					if (!tile.HasTile || Terrain.IsFlimsy(tile) || IsOurs(tile) || IsWorthLeaving(village, x, row) || !village.IsPlayerPlaced(x, row) && Terrain.HoldsFitting(village, x, row))
 						continue;
 					if (tile.TileType == TileID.Boulder && !village.IsPlayerPlaced(x, row)) {
 						RemoveQuietly(x, row);
@@ -205,14 +223,55 @@ namespace HearthVale.Common.Villages
 				|| row >= Enumerable.Range(Mouth.X, Width).Min(village.Causeway.RowAt);
 		}
 
-		/// <summary>Sees to water and lava that found a way in after a row was dug, or it would cut off the stairs. Call now and then.</summary>
+		/// <summary>Sees to whatever found a way in after a row was dug, or it would cut off the stairs: water, lava and loose sand. Call now and then.</summary>
 		public void Tend(VillageState village)
 		{
+			// The bottom of a heap of sand may drop further as the rest goes. The next round sees to it.
 			for (int step = 0; step < Depth; step++) {
 				if (!KeepDry(village, RowOf(step)))
 					Obstructions.Report(village, "Quarry", VillageSystem.Text("Village.TheQuarry"), new Rectangle(Mouth.X - 1, RowOf(step), Width + 2, 1));
+				ClearRow(village, RowOf(step));
 			}
 			MendStairs(village);
+		}
+
+		/// <summary>Digs out blocks that have ended up in a finished row. Sand slides in from caves, and lies on the steps without breaking them.</summary>
+		private void ClearRow(VillageState village, int row)
+		{
+			for (int x = Mouth.X; x < Mouth.X + Width; x++) {
+				Tile tile = Main.tile[x, row];
+				if (!Terrain.IsGround(tile))
+					continue;
+				if (village.IsPlayersTile(x, row) || IsPlayersSand(village, x, row)) {
+					if (IsOnStairs(x, row))
+						Obstructions.Report(village, "Quarry", VillageSystem.Text("Village.TheQuarry"), new Rectangle(x, row, 1, 1));
+					continue;
+				}
+				// The wall behind may be the player's all the same, and comes to no harm.
+				bool mayDig = CanDig(village, x, row) || village.IsPlayersWall(x, row) && (Terrain.IsNatural(tile) || tile.TileType == TileID.Obsidian) && !village.IsSupport(x, row);
+				if (mayDig && !IsWorthLeaving(village, x, row) && !Terrain.HoldsFitting(village, x, row) && CanClear(village, tile.TileType))
+					Construction.Dig(village, x, row);
+			}
+		}
+
+		/// <summary>Where water and lava meet in the shaft they set into obsidian. That goes with any pickaxe while it is fresh, or it would bar the stairs until there is a better one.</summary>
+		private static bool CanClear(VillageState village, int type) => type == TileID.Obsidian || Outfitting.CanMine(village, type);
+
+		/// <summary>True if a block here would be in the way of someone on the stairs.</summary>
+		private bool IsOnStairs(int x, int y) => Enumerable.Range(y - Mouth.Y - 1, 4).Any(step => step >= 0 && step < Depth && Mouth.X + StepColumn(step) == x);
+
+		/// <summary>Sand falls from where the player put it, which leaves the note of whose it is behind. Brings that down to where the sand is now.</summary>
+		private bool IsPlayersSand(VillageState village, int x, int y)
+		{
+			if (!TileID.Sets.Falling[Main.tile[x, y].TileType])
+				return false;
+			for (int above = y - 1; above >= Mouth.Y - Headroom; above--) {
+				if (Main.tile[x, above].HasTile || !village.PlayerPlaced.Remove(VillageState.Pack(x, above)))
+					continue;
+				village.PlayerPlaced.Add(VillageState.Pack(x, y));
+				return true;
+			}
+			return false;
 		}
 
 		/// <summary>Puts in any step that is missing, whether something took it away or treasure used to stand there.</summary>
@@ -221,12 +280,12 @@ namespace HearthVale.Common.Villages
 			for (int step = 0; step < Depth; step++) {
 				int x = Mouth.X + StepColumn(step), y = RowOf(step);
 				Tile tile = Main.tile[x, y];
-				if (village.IsPlayerPlaced(x, y) || tile.HasTile && tile.TileType == TileID.Platforms)
+				if (village.IsPlayersTile(x, y) || tile.HasTile && tile.TileType == TileID.Platforms)
 					continue;
 				// A torch may have been hung just where the step should go.
 				if (tile.HasTile && tile.TileType == TileID.Torches)
 					Construction.Dig(village, x, y);
-				else if (Terrain.IsGround(tile) && !IsWorthLeaving(village, x, y) && CanDig(village, x, y) && Outfitting.CanMine(village, tile.TileType))
+				else if (Terrain.IsGround(tile) && !IsWorthLeaving(village, x, y) && !Terrain.HoldsFitting(village, x, y) && CanDig(village, x, y) && CanClear(village, tile.TileType))
 					Construction.Dig(village, x, y);
 				if (!tile.HasTile || Terrain.IsFlimsy(tile))
 					LayStep(step);
@@ -275,11 +334,16 @@ namespace HearthVale.Common.Villages
 					isAllowed = false;
 					continue;
 				}
-				// One drip is no reason to wall up a cave, and the way out to the causeway has to stay open.
+				// One drip is no reason to wall up a cave, unless it is lava, which burns the stairs. The way out to the causeway has to stay open.
 				int beyond = x < Mouth.X ? x - 1 : x + 1;
-				bool isLeak = isSide && Causeway.IsWet(x, row) && (Causeway.IsWet(beyond, row) || Causeway.IsWet(x, row - 1) || Causeway.IsWet(beyond, row - 1));
-				if (isLeak && village.Causeway?.IsHeadroom(x, row) != true && !IsAnyoneAt(x, row))
+				bool isLeak = isSide && Causeway.IsWet(x, row) && (Main.tile[x, row].LiquidType == LiquidID.Lava || Causeway.IsWet(beyond, row) || Causeway.IsWet(x, row - 1) || Causeway.IsWet(beyond, row - 1));
+				if (isLeak && village.Causeway?.IsHeadroom(x, row) != true && !IsAnyoneAt(x, row)) {
+					// A stalactite lets it through, and no brick goes in while it hangs there.
+					Tile side = Main.tile[x, row];
+					if (side.HasTile && !Terrain.IsGround(side) && !Terrain.IsFlimsy(side) && side.TileType != TileID.Boulder && CanDig(village, x, row) && !IsWorthLeaving(village, x, row))
+						Construction.Dig(village, x, row);
 					Causeway.Seal(x, row);
+				}
 				else
 					Causeway.Drain(x, row);
 			}
@@ -317,7 +381,7 @@ namespace HearthVale.Common.Villages
 			// Deep down, old cabins and mine tracks are fair game.
 			if (y > Main.worldSurface)
 				return !Main.tileDungeon[tile.TileType] && tile.TileType is not (TileID.LihzahrdBrick or TileID.LihzahrdAltar) && !Main.wallDungeon[tile.WallType];
-			return Terrain.IsNatural(tile) || tile.TileType is TileID.Rope or TileID.Stalactite or TileID.DesertFossil || Decor.IsOurs(tile) || Ores.ItemFor(tile.TileType) != 0;
+			return Terrain.IsNatural(tile) || tile.TileType is TileID.Rope or TileID.Stalactite or TileID.DesertFossil or TileID.Obsidian || Decor.IsOurs(tile) || Ores.ItemFor(tile.TileType) != 0;
 		}
 
 		private void LayStep(int step)

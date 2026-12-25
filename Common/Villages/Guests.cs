@@ -247,7 +247,7 @@ namespace HearthVale.Common.Villages
 				if (site != null)
 					village.Buildings.Add(site);
 				foreach (Blueprint plan in wanted) {
-					if (PlotFinder.TryFind(village, plan) is not Building other)
+					if (PlotFinder.TryFindAny(village, plan) is not Building other)
 						continue;
 					village.Buildings.Add(other);
 					fitting.Add(plan.Key);

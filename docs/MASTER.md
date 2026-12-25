@@ -11,7 +11,7 @@ Contents: 1 State · 2 Vision · 3 The owner's decisions · 4 What the mod does 
 - **Works and has been played by the owner**: the village, professions, economy, quests, reputation, quarry, adventurers,
   bosses, roads. The chat adventurer has been tried too, before its replies were reworked.
 - **Works in automated tests, never seen in the running game**: short chat replies, following on foot, magic mirrors, raids,
-  repairs, skills and mood, the university, ages and their outfits.
+  the lookout on the watchtower, repairs, skills and mood, the university, ages with their outfits and furniture.
 - **Not started**: see section 9.
 - **Never tested**: multiplayer, and how the newest art and animations look and feel in play.
 - **Git**: everything described here is committed on `feature/village-foundation`. The branch has no upstream; the owner pushes
@@ -124,16 +124,20 @@ lodge, smithy, farmstead, guildhall, hall and chapel. Blueprints are drawn as ro
 | Letter | Meaning | Letter | Meaning |
 |---|---|---|---|
 | B, R, W, F | brick, roof, timber, floor (depends on the age) | D | doorway |
-| P | platform | I | timber beam |
+| P | platform | I | beam (depends on the age) |
 | w, s | wood or stone wall (depends on the age) | g | glass wall |
 
 Order of the mason's work: raid repairs or reworking for a new age, then roads, then the building in hand, then decoration and
 repairs. The village plans one building at a time and saves up for it.
 
 ### Quarry and underworld (`Quarry`, `Causeway`, `Ores`)
-The shaft is dug one row at a time with a step on each. Water and lava are drained and bricked off; dry caves stay open. It
-stops for anything of the player's, the Dungeon, or a block too hard for the pickaxe. In the underworld the quarriers lay a floor
-up to 300 tiles to each side.
+The shaft is dug one row at a time with a step on each. Water and lava are drained and bricked off; dry caves stay open. Once a
+second `Tend` compares every finished row with the plan: it drains it, digs out sand that slid in and obsidian that formed there,
+and puts back lost steps. A block with a torch of the player's on it stays until the torch is gone. A
+drip of water may run on, but lava at the side is always bricked off, because it burns the stairs. A stalactite in the way of the
+brick is taken out first. Digging stops for anything of
+the player's, the Dungeon, or a block too hard for the pickaxe. In the underworld the quarriers lay a floor up to 300 tiles to
+each side.
 
 ### Gear (`Outfitting`, `Treasure`)
 Iron, silver/tungsten, gold/platinum, demonite/crimtane, hellstone; then cobalt, mythril and adamantite for pickaxes only. Each
@@ -182,10 +186,22 @@ needed. If the owner finds it flat, the first to try is Gemma 4 E4B (4.64 GB). *
 ### Raids (`Raids`, `Raiders`)
 From the fifth building on, every 4 to 7 days, one night. With a watchtower the warning comes at dawn; without, late in the
 afternoon. 3 raiders plus one for every two buildings and every two past raids, up to 14, from the left or right end of the road.
-A third of raids are bandits. They get tougher with each raid, after Skeletron and in hardmode. They go for people, then break
-pieces off buildings and steal goods. Guards and adventurers go out to meet them and everyone else stays in. A raid ends when
-all are dead, at dawn, or when they have broken enough. Player-placed blocks and chests are never touched. After damage, repairs
-come before any new building. Helping earns Standing and deniers. A blood moon or an invasion postpones it.
+They gather for 8 seconds first, so that the fighters can set out to meet them, and then come as a band, three a second. A third of
+raids are bandits. They get tougher with each raid, after Skeletron and in hardmode. Their blows count 1.7 times against villagers,
+who have far more life and armour than a new player. They go for people, then break pieces off buildings and steal goods. Someone
+they cannot reach or beat within 8 seconds is left alone for 5, and a raider who is stuck gives up after a minute.
+
+A raid ends when all are dead or gone, at dawn, or when they have broken enough (12 pieces plus 5 for each raider). It is lost if
+they broke enough, or if at least half of them are still there at dawn after doing harm. If dawn comes before the first of them,
+it is called off. Player-placed blocks and chests are never touched. After damage, repairs come before any new building. Helping
+earns Standing and deniers. A blood moon, an invasion, or a boss fight that lasts most of the night postpones it.
+
+Guards and adventurers go out to meet them and everyone else stays in. One guard goes up the watchtower instead, as long as
+another fighter is left to meet them, and shoots over the parapet, seeing 15 tiles further than on the ground. At the call to
+arms that is whoever is within 25 tiles of the tower. Later it is the nearest guard, if the raiders are within 75 tiles of it (90
+with Beacons) and at least twice as far from it as they are. The lookout comes down when the raid ends, for a boss with a player
+to fight it on village land, or when for 5 seconds there is nobody to shoot and no raider comes nearer. If those raiders were
+close by, the tower is then left alone for 30 seconds.
 
 ### Skills and mood (`Wellbeing`)
 Five levels from novice to master, by ticks of work done. Each adds 10% speed and 10% damage. Mood runs from 0 to 100 and moves
@@ -193,6 +209,10 @@ at most 12 a day towards a target set by food, a bed, recent raids and deaths, d
 up to 15% either way. Villagers tell the player their level, mood and chief complaint.
 
 ### University (`Research`, `Scholar`)
+It needs 17 columns. Where no such plot is left the village builds a narrow one of two storeys (`UniversityTower`, 11 columns),
+before claiming more land. Where not even that fits, the hall gets an upper floor for the scholar (`Hall3`). With nowhere to
+put a building, the village does not buy goods for it.
+
 The player picks a topic by talking to the scholar; otherwise the scholar picks one when goods are spare.
 
 | Topic | Effect | From age |
@@ -200,7 +220,7 @@ The player picks a topic by talking to the scholar; otherwise the scholar picks 
 | Masonry | mason 25% faster | Timber |
 | Crop Rotation | farmers bring in half as much again | Timber |
 | Better Tools | gatherers 20% faster | Timber |
-| Beacons | guards see 50 tiles, not 35 | Timber |
+| Beacons | guards see 50 tiles, not 35 (65, not 50, from the watchtower) | Timber |
 | Medicine | healing 4× | Timber |
 | Bookkeeping | prices 10% lower, 1 denier for 8 goods | Timber |
 | Fortification | raiders do half the damage to buildings | Stone |
@@ -217,8 +237,11 @@ The player picks a topic by talking to the scholar; otherwise the scholar picks 
 | Castle | Skeletron | 200 wood, 350 stone | iron brick, blue dynasty roofs |
 | Imperial | hardmode | 300 wood, 500 stone | marble, red dynasty roofs, gold floors |
 
-The village stops new building to save up, then the mason swaps every block and wall where it stands. Furniture stays as it
-is. Each age has its own outfits (`Name_1.png` to `Name_3.png`) and 5% more damage.
+The village stops new building to save up, then the mason swaps every block and wall where it stands, and after them the doors,
+chairs, tables, beds, workbenches, bookcases, torches and banners. Furniture changes by moving its frame on the game's sheet, so
+nothing is broken or placed. Fences and lamp posts follow when the roads are next decorated. Chests, paving and bridges look the
+same in every age. All of it is in `Blueprint.Styles`. After loading, the mason compares the buildings with their age once, which
+brings older saves up to date. Each age has its own outfits (`Name_1.png` to `Name_3.png`) and 5% more damage.
 
 ## 5. How the code is organised
 
@@ -228,7 +251,7 @@ is. Each age has its own outfits (`Name_1.png` to `Name_3.png`) and 5% more dama
 - **`VillageSystem.PostUpdateWorld`** runs the village. By day, every tick: `Economy.Work`, `Construction.Update`. Always:
   `Raids.Update`. Once a second: spawning, storehouse, gear, quests, bosses, guests, ages, quarries. `StartDay` runs at dawn.
 - **`Villager`** is one class in several files: `.cs` (day, travel, getting unstuck), `.Work`, `.Combat`, `.Climbing` (courses:
-  moving along points without collision), `.Following`, `.Mirror`, `.Sleep`, `.Cargo`. Professions override `FindJob`,
+  moving along points without collision; and the lookout on the watchtower), `.Following`, `.Mirror`, `.Sleep`, `.Cargo`. Professions override `FindJob`,
   `Collects`, `HasPlans`, `NightPost` and so on.
 - **`VillageProtection`** records every block and wall the player places near the village. `Construction.Working` is true while
   the village itself changes tiles, so that its work is not taken for vandalism.
@@ -250,6 +273,7 @@ is. Each age has its own outfits (`Name_1.png` to `Name_3.png`) and 5% more dama
 - **Placing furniture can fail silently.** A torch in a bookcase's space stopped it from ever being placed. Two pieces of
   furniture must not overlap. The test "X complete after a day" catches this.
 - **Something that cannot be mended must not hold up the rest.** Pass over it and come back.
+- **A test that skips `PostUpdateWorld` skips the upkeep too.** Lava burns wooden steps, and only `Quarry.Tend` puts them back.
 - **Searches must be spread over ticks.** One route search in a single tick froze the game for half a second.
 - **Start a route from firm ground**, not from a slope or in mid-air (`CavePaths.Foothold`).
 - **Pooled HTTP connections to the model go stale** and give a red error in chat. Each request closes its own.
@@ -257,63 +281,68 @@ is. Each age has its own outfits (`Name_1.png` to `Name_3.png`) and 5% more dama
   Let code decide actions and boss conditions.
 - **Vanilla furniture and NPC rules**: beds need clear space, doors cannot close on someone, and `Chest` contents have to be
   emptied before breaking.
+- **Something hit but never updated keeps its push.** A raider standing in for a target in a test looked as if it were running,
+  and every arrow led it. Set its velocity to zero.
+- **Somebody above the place they want is not there.** Walking only compares columns, so anyone on a roof has to be told to go to
+  the edge first (`Villager.RoofUnderfoot`), and to keep going while they fall. Someone pressed against an inside wall must not
+  count as on a roof, or they never leave the room.
+- **A villager is 18 pixels wide and a column is 16.** Coming off a course, the game lifts anyone touching a slope onto it, even
+  one beside their head. `Villager.StandClear` leans them away first.
+- **A torch is not furniture.** `Terrain.ObjectAt`, and so `VillageState.IsSupport`, only sees things of more than one tile. Before
+  digging where the player may have hung a torch, ask `Terrain.HoldsFitting` too. It must not count what stands on its own ground
+  next door, or a sapling stops a bridge post from being moved.
+- **Quiet notes in a report get missed.** Mirror use in an ordinary day was only an `INFO` line, and hid that fault for hours. It is a
+  check now. If something should never happen, make it a check.
 - **On the test server** `Main.myPlayer` is 255 and the stand-in player is number 0. Nothing that draws can be tested there.
 
 ## 7. Testing
 
 `Tools/Testing/Test-Mod.ps1` builds a debug version and runs it on hidden servers with their own save folders. The checks are in
-`CoreSmokeTestSystem.cs` and only exist in debug builds. Each world grows a whole village at high speed, plays a normal day and
-night, then tries every feature: about 300 checks in one to two minutes.
+`CoreSmokeTestSystem.cs` and `SelfTests/`, and only exist in debug builds. Each world grows a whole village at high speed, plays a
+normal day and night, then tries every feature: about 390 checks in one to two minutes.
 
 - `ok` / `FAIL` lines are checks. `INFO` and other lines are for finding out why.
 - `-Worlds` takes copies of real worlds. Those have found bugs that fresh ones did not.
 - `-Mode Reload` checks that everything survives saving. `-Mode Model` talks to the real model; close the game first.
 - Seeds used so far: 1103, 1105, 1201, 1202, 2101, 3001 to 3008, 5005, 607, 7101 to 7108, 7203 to 7205, 7301 to 7304, 7401 to
   7405, 7501 to 7506, 7601 to 7605, 7701 to 7704.
-- Five servers at once is comfortable on the owner's computer.
+- Five servers at once is comfortable on the owner's computer. Two sets can run side by side if the second has its own `-Work`
+  folder and `-Port`.
 
 **Results on 25 December 2026**
-- Before raids, skills, university and ages: 54 worlds, 15,111 checks passed, 20 failed. Four saved villages came back the same.
-- With them: 7 worlds, 2,165 passed, 9 failed. The full set has **not** been run with them yet.
-- Save and reload with them: 3 worlds (1105, 3001, 3003) came back the same. 3001 also has the underworld problem.
-- Every failure is explained in section 8.
+- All 50 seeds above: 19,431 checks passed, 4 failed. Three were a road that rose to meet a single raised block, one was lava
+  coming through behind a stalactite (7403).
+- Those are fixed, and so is a villager getting stuck against an inside wall. The build with these last fixes passed all 3,558
+  checks in nine runs over seven worlds (1202, 2101, 3002, 3007, 7108, 7506, and 7403 three times). The full set and the reload
+  test have **not** been run again on it.
+- Save and reload, just before those last fixes: 1103, 1105, 7304 and 7501 came back the same.
 
-Copies of three of the owner's worlds, taken for tests, are in the old session's temporary folder and may be gone. Make new
-copies from `Documents\My Games\Terraria\tModLoader\Worlds`.
+From here on the owner wants small updates, tested in a few worlds that the change touches, and playtests in place of the full set.
 
 ## 8. Known problems
 
-1. **The party cannot always walk to the underworld** (8 of 54 worlds; seed 2101 shows it). The route search stops partway,
-   so adventurers never reach the Wall of Flesh fight. In 2101 it had seen
-   10,799 places when it ran out of ways on, well below its limit of 25,000, and got to about row 490 of 1,060. So something cuts
-   the way down, perhaps in the quarry. Start with the `PARTY` and
-   `CELL` lines in the report.
-2. **No room for the university in some villages**, including a copy of the owner's own world. It needs 17 flat columns. The
-   village then has no scholar, and keeps planning for it, which also makes it buy more than it should. A narrower or
-   two-storey design, or an upper floor on an existing building, would solve it.
-3. **Seed 3003**: an adventurer called from one cave to the far side sometimes moves more than two tiles in a tick without a
-   mirror. It passed in the latest run, so it depends on chance.
-4. **Raiders and guards can end up facing each other** out of reach until dawn (seen in seed 2101). It ends by itself.
-5. **The larger cottage in one of the owner's worlds** stays blocked by a block of theirs. That is correct behaviour, and
+1. **The larger cottage in one of the owner's worlds** stays blocked by a block of theirs. That is correct behaviour, and
    accounts for the four failures in `test4`.
-6. **Some villages end up one bed short.**
-7. **The model gets Terraria facts wrong** now and then. Don't trust its boss advice.
+2. **Some villages end up one bed short** (1103, 5005 and 607).
+3. **The lookout passes through one brick** of the watchtower's roof, which has no trapdoor drawn in it.
+4. **The model gets Terraria facts wrong** now and then. Don't trust its boss advice.
+5. **A guard was once not at their night post** (3003). It did not happen again in later runs of that world. The check now says what they
+   were doing and which monsters were near.
 
 ## 9. What comes next
 
 In the order I would do it:
 
-1. Fix problems 1 and 2 above.
-2. Run the full set of worlds with raids, skills, university and ages in.
-3. Have the owner play it. Things only they can judge: raid difficulty and frequency, how the mirror, sleeping villagers, new
-   outfits and each age's buildings look, and whether the adventurer's replies are good.
-4. Balance raids. In tests villages won 6 of 7 without the player, losing 0 or 1 people and 1 to 32 pieces of buildings; the
-   lost one cost 64.
-5. Round off ages: furniture, roads, fences and lamps still look the same in every age. Hats and tunics could change more too.
-   Later ages could bring new buildings, not only new materials.
-6. More for the watchtower to do in a raid, such as archers on top. At present it gives the earlier warning.
-7. Ideas nobody has asked for yet: walls and gates as a university upgrade, festivals, a graveyard for villagers who died.
-8. Multiplayer, if the owner wants to show friends.
+1. Have the owner play it. Things only they can judge: raid difficulty and frequency, how the mirror, sleeping villagers, new
+   outfits, the lookout and each age's buildings and furniture look, and whether the adventurer's replies are good.
+2. Balance raids after that. In tests without a player the village wins 49 of 50 first raids, with 5 deaths in all. Eighth raids were
+   tried in four worlds: all won, with 0 to 3 deaths each. The numbers to turn are `Raids.SpawnInterval`, the growth in `Raids.Spawn`
+   and the blows against villagers in `Raider.ModifyHitNPC`.
+3. Round off ages: roads still look the same in every age, because stone slab counts as natural ground in `Terrain.cs` and any
+   other paving would need the same care. Hats and tunics could change more too. Later ages could bring new buildings, not only
+   new materials.
+4. Ideas nobody has asked for yet: walls and gates as a university upgrade, festivals, a graveyard for villagers who died.
+5. Multiplayer, if the owner wants to show friends.
 
 ## 10. If it is rebuilt from scratch
 

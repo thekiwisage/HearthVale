@@ -138,7 +138,7 @@ namespace HearthVale.Common.Villages
 
 		private static bool CanDig(VillageState village, int x, int y) =>
 			// The tip of a buried pyramid gives way too, or it would cut the village in two.
-			(Terrain.IsNatural(Main.tile[x, y]) || IsRope(Main.tile[x, y]) || Main.tile[x, y].TileType is TileID.SandstoneBrick or TileID.Meteorite) && !village.IsPlayerPlaced(x, y) && !village.IsSupport(x, y);
+			(Terrain.IsNatural(Main.tile[x, y]) || IsRope(Main.tile[x, y]) || Main.tile[x, y].TileType is TileID.SandstoneBrick or TileID.Meteorite) && !village.IsPlayerPlaced(x, y) && !village.IsSupport(x, y) && !Terrain.HoldsFitting(village, x, y);
 
 		/// <summary>Adventurers hang ropes down cliffs, but a road there does the job better.</summary>
 		private static bool IsRope(Tile tile) => tile.HasTile && tile.TileType == TileID.Rope;
@@ -248,6 +248,11 @@ namespace HearthVale.Common.Villages
 			// Bridges run just above the water.
 			int[] land = columns.Select(c => c.Water > 0 ? Math.Min(c.Land, c.Water - 1) : c.Land).ToArray();
 
+			// A single block sticking up is no hill, nor the rim of a hollow.
+			var bumps = Enumerable.Range(1, Math.Max(0, length - 2)).Where(i => !columns[i].Fixed && columns[i].Water == 0 && land[i - 1] == land[i] + 1 && land[i + 1] == land[i] + 1).ToList();
+			foreach (int i in bumps)
+				land[i]++;
+
 			// Lay a level across each hollow, from its lower rim. Shallow ones are left as they are.
 			int[] rim = Slide(Slide(land, Math.Min), Math.Max);
 			var path = (int[])land.Clone();
@@ -261,6 +266,10 @@ namespace HearthVale.Common.Villages
 					Array.Copy(rim, i, path, i, end - i);
 				i = end;
 			}
+
+			// Where the player has something on such a block, the road goes over it all the same.
+			foreach (int i in bumps.Where(i => !columns[i].Ours))
+				path[i] = Math.Min(path[i], columns[i].Land);
 
 			// Stay close enough to each place's floor to be able to reach it.
 			Rectangle[] places = village.Buildings.Select(b => b.Area).Concat(village.Quarries.Select(q => q.Opening)).ToArray();
@@ -309,8 +318,12 @@ namespace HearthVale.Common.Villages
 				if (worked)
 					return true;
 				// The road is open to the sky, so nothing should hang behind it.
-				if (column.Top >= route.Path[i])
+				if (column.Top >= route.Path[i]) {
 					Terrain.ClearEarthWalls(route.Left + i, route.Path[i], CutHeight);
+					// The block under a slope shows at its foot.
+					if (!route.IsBridge(i) && route.Slope(i) != SlopeType.Solid && Terrain.IsGround(Main.tile[route.Left + i, route.Path[i] + 1]))
+						Terrain.ClearEarthWalls(route.Left + i, route.Path[i] + 1, 0);
+				}
 			}
 			return false;
 		}
@@ -417,10 +430,12 @@ namespace HearthVale.Common.Villages
 			for (int y = path + 1; y < column.Land; y++) {
 				Tile tile = Main.tile[x, y];
 				bool isBeam = tile.HasTile && tile.TileType == TileID.WoodenBeam;
-				if (isBeam == isPost)
+				// Bridges keep to timber in every age. Any other post is a lamp from before the deck was raised, and goes.
+				bool isOldLamp = tile.HasTile && !isBeam && Blueprint.IsBeam(tile.TileType);
+				if (isBeam == isPost && !isOldLamp)
 					continue;
 				// Saplings, flowers and trees make way for a post. A post that has been moved is taken down.
-				if (tile.HasTile && (isBeam || tile.TileType == TileID.Stalactite || CanDig(village, x, y)) && !village.IsPlayerPlaced(x, y)) {
+				if (tile.HasTile && (isBeam || isOldLamp || tile.TileType == TileID.Stalactite || CanDig(village, x, y)) && !village.IsPlayerPlaced(x, y)) {
 					Construction.Dig(village, x, y);
 					return true;
 				}
@@ -481,7 +496,7 @@ namespace HearthVale.Common.Villages
 				if (RemovePlatform(village, x, y))
 					return true;
 				// Lamps stand four high on the road itself.
-				if (y < path - 4 && tile.HasTile && tile.TileType == TileID.WoodenBeam && !village.IsPlayerPlaced(x, y)) {
+				if (y < path - 4 && tile.HasTile && Blueprint.IsBeam(tile.TileType) && !village.IsPlayerPlaced(x, y)) {
 					Construction.Dig(village, x, y);
 					return true;
 				}

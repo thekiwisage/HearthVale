@@ -13,6 +13,8 @@ param(
 	[int]$AtOnce = 5,
 	[int]$TimeoutSec = 150,
 	[switch]$NoBuild,
+	# To run two sets at the same time, give the second another folder and other ports.
+	[int]$Port = 17800,
 	[string]$Work = (Join-Path $env:TEMP 'hearthvale-tests'),
 	[string]$Game = 'C:\Program Files (x86)\Steam\steamapps\common\tModLoader'
 )
@@ -59,8 +61,8 @@ for ($first = 0; $first -lt $runs.Count; $first += $AtOnce) {
 	}
 	# Reload needs two goes: the first grows the village and saves, the second loads it again and compares.
 	foreach ($go in 1..$(if ($Mode -eq 'Reload') { 2 } else { 1 })) {
-		$started = @(); $port = 17800
-		foreach ($run in $batch) { $port++; $started += Start-Run $run $port "$reports\$($run.Name)-$Mode$go.txt" }
+		$started = @(); $next = $Port
+		foreach ($run in $batch) { $next++; $started += Start-Run $run $next "$reports\$($run.Name)-$Mode$go.txt" }
 		$end = (Get-Date).AddSeconds($TimeoutSec)
 		foreach ($p in $started) {
 			if (-not $p.WaitForExit([int][Math]::Max(1, ($end - (Get-Date)).TotalMilliseconds))) { $p.Kill() }

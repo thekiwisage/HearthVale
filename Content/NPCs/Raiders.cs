@@ -16,9 +16,15 @@ namespace HearthVale.Content.NPCs
 		private const int Sight = 14 * 16;
 		private const int ShotRange = 24 * 16;
 		private const int ShotDelay = 120;
-		private const int PillageDelay = 80;
+		private const int PillageDelay = 120;
 		private const int DoorDelay = 90;
 		private const int LoseHeartAfter = 480;
+		// Someone who cannot be reached, or will not fall, is left alone for a while. Shorter than the villagers' own patience.
+		private const int LongestFight = 480;
+		private const int PressOnFor = 300;
+		// With nothing to tear at and no blow taken for this long, there is no way in, or no way out of some hole.
+		private const int GiveUpAfter = 3600;
+		private const int SlipAwayAfter = 1800;
 
 		/// <summary>The game's own creature that this one looks and moves like.</summary>
 		protected abstract int Look { get; }
@@ -32,6 +38,10 @@ namespace HearthVale.Content.NPCs
 		private Building target;
 		private int offset, attackTimer, doorTimer, stuckFor;
 		private float bestGap;
+		// Ticks lately spent on people. Below 0 while pressing on past them.
+		private int patience;
+		// Ticks since it last tore at something or was hurt.
+		private int idleFor;
 
 		public override string Texture => $"Terraria/Images/NPC_{Look}";
 
@@ -59,6 +69,16 @@ namespace HearthVale.Content.NPCs
 
 		public override void OnKill() => Raids.NoteKill(NPC.lastInteraction != 255);
 
+		// The fighters have so much life and armour that they would hardly notice blows meant for a player early on.
+		public override void ModifyHitNPC(NPC target, ref NPC.HitModifiers modifiers)
+		{
+			if (target.ModNPC is Villager)
+				modifiers.SourceDamage *= 1.7f;
+		}
+
+		// Even one who has given up turns to fight if struck.
+		public override void HitEffect(NPC.HitInfo hit) => idleFor = 0;
+
 		public override void AI()
 		{
 			if (Main.netMode == NetmodeID.MultiplayerClient)
@@ -69,17 +89,24 @@ namespace HearthVale.Content.NPCs
 				return;
 			}
 			attackTimer--;
+			idleFor++;
 
-			if (Raids.IsLeaving) {
+			if (Raids.IsLeaving || idleFor > GiveUpAfter) {
 				float edge = (Raids.Side < 0 ? village.Left - 40 : village.Right + 40) * 16;
 				Walk(village, Math.Sign(edge - NPC.Center.X), Speed * 1.4f);
 				bool isPastEdge = Math.Abs(NPC.Center.X - village.Hall.Area.Center.X * 16) > Math.Abs((Raids.Side < 0 ? village.Left : village.Right) - village.Hall.Area.Center.X) * 16 - 64;
-				if (isPastEdge && !IsSeen())
+				// One who cannot even get away slips off into the dark, but never while someone is looking.
+				if ((isPastEdge || idleFor > GiveUpAfter + SlipAwayAfter) && !IsSeen())
 					NPC.active = false;
 				return;
 			}
 
-			Entity foe = FindFoe(Shoots ? ShotRange : Sight);
+			Entity foe = patience < 0 ? null : FindFoe(Shoots ? ShotRange : Sight);
+			// Losing sight of someone for a moment does not make them any easier to reach.
+			if (foe == null)
+				patience -= Math.Sign(patience);
+			else if (++patience > LongestFight)
+				(patience, foe) = (-PressOnFor, null);
 			if (foe != null && Shoots) {
 				Face(foe.Center.X);
 				Halt();
@@ -105,6 +132,7 @@ namespace HearthVale.Content.NPCs
 				Halt();
 				if (attackTimer <= 0) {
 					attackTimer = PillageDelay;
+					idleFor = 0;
 					Raids.Pillage(village, NPC, target, IsLooter);
 					// Move about, and on to the next one now and then.
 					if (Main.rand.NextBool(8))
@@ -151,7 +179,8 @@ namespace HearthVale.Content.NPCs
 			return foe;
 		}
 
-		private bool IsSeen()
+		/// <summary>True if a player is near enough to have this one on the screen.</summary>
+		public bool IsSeen()
 		{
 			foreach (Player player in Main.ActivePlayers) {
 				if (Math.Abs(player.Center.X - NPC.Center.X) < 70 * 16 && Math.Abs(player.Center.Y - NPC.Center.Y) < 45 * 16)
@@ -183,6 +212,9 @@ namespace HearthVale.Content.NPCs
 				if (doorTimer >= DoorDelay) {
 					doorTimer = 0;
 					Raids.BreakDoor(village, ahead, y);
+					// A door of the player's never gives way.
+					if (!Main.tile[ahead, y].HasTile)
+						idleFor = 0;
 				}
 				return;
 			}

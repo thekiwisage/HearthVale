@@ -69,7 +69,7 @@ namespace HearthVale.Common.Villages
 		/// <summary>Most of a good the village will buy: enough for its next building, or a modest reserve.</summary>
 		public static int Wanted(VillageState village, Good good)
 		{
-			Blueprint next = village.NextPlan;
+			Blueprint next = village.SavingFor;
 			int target = good switch {
 				Good.Wood => Math.Max(100, next?.Wood ?? 0),
 				Good.Stone => Math.Max(100, next?.Stone ?? 0),

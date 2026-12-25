@@ -70,6 +70,7 @@ Buildings: {
 	Chapel: Chapel
 	Guildhall: Guildhall
 	University: University
+	UniversityTower: University
 	Guesthouse: guest house
 	Cottage2: larger Cottage
 	Storehouse2: larger Storehouse
@@ -79,6 +80,7 @@ Buildings: {
 	Guildhall2: Guildhall cellar
 	Storehouse3: Storehouse cellar
 	Hall2: Hall cellar
+	Hall3: Scholar's study in the Hall
 	Chapel2: Chapel crypt
 }
 
@@ -120,6 +122,7 @@ Raids: {
 	Warning: The watchtower has spotted {0} {1} gathering to the {2} of the village. They will attack tonight!
 	LateWarning: Tracks to the {2} of the village: about {0} {1}. They will attack tonight! A watchtower would have warned us sooner.
 	Begin: The {0} are attacking Hearthvale from the {1}!
+	CalledOff: The sun is up, and the {0} have turned back before reaching Hearthvale.
 	Won: The raid is beaten, and Hearthvale is unharmed!
 	WonWithDamage: The raid is beaten! They broke {0} things, and the mason will see to it in the morning.
 	Lost: The raiders got away. They broke {0} things and carried off {1} goods. The mason will start repairs in the morning.
@@ -539,6 +542,7 @@ Activities: {
 	GoingHome: (It is late. I am heading home.)
 	Sleeping: (I was trying to sleep.)
 	OnWatch: (I am on watch until morning.)
+	OnTower: (I am keeping watch from the top of the tower.)
 	Exploring: (I am exploring. Watch your footing.)
 	Returning: (I am on my way home with what I found.)
 	Following: (I am with you. Lead the way.)

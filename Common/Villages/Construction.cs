@@ -141,6 +141,7 @@ namespace HearthVale.Common.Villages
 			tending = null;
 			tries = 0;
 			passedOver.Clear();
+			isLookedOver = false;
 			blockedSteps = waited = roadWaited = 0;
 			roadsNeeded = true;
 			isDecorating = false;
@@ -224,6 +225,9 @@ namespace HearthVale.Common.Villages
 		private static int tries;
 		// Damaged buildings that nothing more could be done for just now.
 		private static readonly HashSet<Building> passedOver = new();
+		// Whether the buildings have been compared with their age since the world was loaded. In a save from before furniture
+		// changed with the age, some of it is still in the old style although the mason was done.
+		private static bool isLookedOver;
 
 		/// <summary>Puts right what raiders broke, or reworks the buildings for a new age, one building at a time. Returns true while that keeps the mason busy.</summary>
 		private static bool TendBuildings(VillageState village, VillagerRecord mason, double rate)
@@ -232,7 +236,7 @@ namespace HearthVale.Common.Villages
 				return true;
 			if (mendPause > 0)
 				mendPause -= rate;
-			bool isMending = village.NeedsRepair && mendPause <= 0, isReworking = !village.NeedsRepair && village.Styled < village.Age && village.Site == null;
+			bool isMending = village.NeedsRepair && mendPause <= 0, isReworking = !village.NeedsRepair && village.Age > 0 && (village.Styled < village.Age || !isLookedOver) && village.Site == null;
 			if (!isMending && !isReworking) {
 				tending = null;
 				return false;
@@ -243,7 +247,7 @@ namespace HearthVale.Common.Villages
 			while (tendClock >= step) {
 				tendClock -= step;
 				int here = (int)((VillageSystem.FindNpc(mason.Id)?.Center.X ?? village.Hall.Area.Center.X * 16) / 16);
-				tending ??= village.Buildings.Where(b => isMending ? !passedOver.Contains(b) && Raids.DamageTo(b) > 0 : NextToRework(village, b) != null).OrderBy(b => Math.Abs(b.Area.Center.X - here)).FirstOrDefault();
+				tending ??= village.Buildings.Where(b => isMending ? !passedOver.Contains(b) && Raids.DamageTo(b) > 0 : NextToRework(village, b) != null || NextToRefurnish(village, b) != null).OrderBy(b => Math.Abs(b.Area.Center.X - here)).FirstOrDefault();
 				if (tending == null) {
 					// Bring in more goods before another try, and in the end live with what cannot be mended.
 					if (isMending && passedOver.Count > 0 && ++tries < MostTries) {
@@ -284,6 +288,10 @@ namespace HearthVale.Common.Villages
 				VillageSystem.Announce("Raids.Repaired");
 				return;
 			}
+			isLookedOver = true;
+			// Only touched up after loading, which is no news.
+			if (village.Styled >= village.Age)
+				return;
 			village.Styled = village.Age;
 			VillageSystem.Announce("Ages.Reworked", Ages.Name(village.Age));
 		}
@@ -312,15 +320,35 @@ namespace HearthVale.Common.Villages
 			return null;
 		}
 
-		/// <summary>Swaps one block or wall for its counterpart where it stands, so that nothing resting on it is disturbed.</summary>
+		/// <summary>The next piece of furniture still in the style of an earlier age, or null.</summary>
+		private static Furnishing? NextToRefurnish(VillageState village, Building building)
+		{
+			foreach (Furnishing f in building.Blueprint.Furnishings) {
+				if (building.Blueprint.IsOutdated(building, f) && !village.IsPlayersTile(building.Position.X + f.X, building.Position.Y + f.Y))
+					return f;
+			}
+			return null;
+		}
+
+		/// <summary>
+		/// Swaps one block or wall for its counterpart where it stands, so that nothing resting on it is disturbed. Once those are
+		/// done, the furniture follows a piece at a time.
+		/// </summary>
 		private static bool Rework(VillageState village, Building building)
 		{
-			if (NextToRework(village, building) is not (int x, int y, bool isWall))
-				return false;
 			Blueprint plan = building.Blueprint;
+			if (NextToRework(village, building) is not (int x, int y, bool isWall)) {
+				if (NextToRefurnish(village, building) is not Furnishing f || !plan.Restyle(building, f))
+					return false;
+				// From the middle, or the far corner of a bookcase would be left out.
+				var at = new Point(building.Position.X + f.X, building.Position.Y + f.Y);
+				at = Terrain.ObjectAt(at.X, at.Y)?.Center ?? at;
+				Sync(at.X, at.Y);
+				return true;
+			}
 			int column = x - building.Position.X, row = y - building.Position.Y;
 			if (isWall) {
-				Main.tile[x, y].WallType = plan.WallAt(column, row);
+				Main.tile[x, y].WallType = plan.WallNow(column, row, Main.tile[x, y].WallType);
 				WorldGen.SquareWallFrame(x, y);
 			}
 			else {
@@ -401,11 +429,15 @@ namespace HearthVale.Common.Villages
 			// With all the land searched there is no point in looking again before something has had time to change.
 			if (gaveUpOn == village.Day)
 				return;
+			village.AwaitingGoods = null;
 			foreach (Blueprint plan in village.UnbuiltPlans) {
-				if (village[Good.Wood] < plan.Wood || village[Good.Stone] < plan.Stone)
+				if (village[Good.Wood] < plan.Wood || village[Good.Stone] < plan.Stone) {
+					village.AwaitingGoods = plan;
 					return;
+				}
 
-				if (PlotFinder.TryFind(village, plan) is Building site) {
+				// A narrow design close by is better than a wide one further out.
+				if (PlotFinder.TryFindAny(village, plan) is Building site) {
 					BreakGround(village, site);
 					return;
 				}
@@ -416,6 +448,35 @@ namespace HearthVale.Common.Villages
 					return;
 			}
 			gaveUpOn = village.Day;
+			TryAddStudy(village);
+		}
+
+		/// <summary>Gives the scholar an upper floor of the hall once all the land has been searched for a university in vain.</summary>
+		private static void TryAddStudy(VillageState village)
+		{
+			if (village.Hall is not { Complete: true, Level: 2 } hall || village.UnbuiltPlans.All(p => p.Key != "University"))
+				return;
+			Blueprint plan = Blueprint.Of(hall.Plan, 3);
+			if (village[Good.Wood] < plan.Wood || village[Good.Stone] < plan.Stone)
+				return;
+			if (InTheWay(village, hall, plan) is Point spot) {
+				Obstructions.Report(village, "Build", VillageSystem.BuildingName(plan.Key), new Rectangle(spot.X, spot.Y, 1, 1));
+				return;
+			}
+			// The banners hang from the roof that is about to go, and would fall as items.
+			foreach (Furnishing f in hall.Blueprint.Furnishings.Where(f => f.Tile == TileID.Banners)) {
+				int x = hall.Position.X + f.X, y = hall.Position.Y + f.Y;
+				if (!Blueprint.IsFurnished(hall, f) || village.IsPlayerPlaced(x, y))
+					continue;
+				Working = true;
+				try {
+					Remove(village, x, y);
+				}
+				finally {
+					Working = false;
+				}
+			}
+			Enlarge(village, hall, plan);
 		}
 
 		/// <summary>What stops a storey or a cellar from being added: something of the player's if there is any, as only they can do something about it.</summary>
@@ -646,8 +707,20 @@ namespace HearthVale.Common.Villages
 					int x = building.Position.X + column, y = building.Position.Y + row;
 					ushort wanted = plan.WallAt(column, row);
 					ushort wall = Main.tile[x, y].WallType;
+					// Outside the walls of the house, what a hillside leaves behind would hang in the air.
+					// Behind the ends of the floor it would show above the edge.
+					bool isOpen = row < plan.Floor ? !Terrain.IsGround(Main.tile[x, y]) : row == plan.Floor && plan.TileAt(column, row - 1) < 0 && plan.WallAt(column, row - 1) == WallID.None;
+					if (wanted == WallID.None && isOpen && !plan.IsEarth(column, row) && Terrain.IsEarthWall(Main.tile[x, y]) && !village.IsPlayerPlaced(x, y)) {
+						Main.tile[x, y].WallType = WallID.None;
+						WorldGen.SquareWallFrame(x, y);
+						Sync(x, y);
+						// It costs nothing, so in a finished building it does not use up the round of repairs.
+						if (repairing)
+							continue;
+						return Outcome.Worked;
+					}
 					// Bare earth is covered over too, whether behind a cellar or left from a hillside.
-					bool isFree = wall is WallID.None or WallID.WoodenFence || wanted != WallID.None && Terrain.IsEarthWall(Main.tile[x, y]) && !village.IsPlayersWall(x, y) || row > plan.Floor && wall != wanted && !village.IsPlayersWall(x, y);
+					bool isFree = wall == WallID.None || Blueprint.IsFence(wall) && !village.IsPlayersWall(x, y) || wanted != WallID.None && Terrain.IsEarthWall(Main.tile[x, y]) && !village.IsPlayersWall(x, y) || row > plan.Floor && wall != wanted && !village.IsPlayersWall(x, y);
 					if (wanted == WallID.None || !isFree)
 						continue;
 					if (repairing && !Pay(village, wanted != WallID.Wood))

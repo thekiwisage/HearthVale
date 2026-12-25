@@ -79,7 +79,7 @@ namespace HearthVale.Common.Villages
 				return;
 			}
 			// Never at the expense of the next building.
-			Blueprint next = village.NextPlan;
+			Blueprint next = village.SavingFor;
 			Topic choice = Open(village).Find(t => village[Good.Wood] >= t.Wood + (next?.Wood ?? 0) && village[Good.Stone] >= t.Stone + (next?.Stone ?? 0) && village[Good.Food] >= t.Food * 2);
 			if (choice != null)
 				Begin(village, choice);

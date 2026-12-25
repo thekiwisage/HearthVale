@@ -24,6 +24,9 @@ namespace HearthVale.Content.NPCs
 		// Someone this much higher or lower cannot be walked up to.
 		private const float MaxClimb = 80f;
 		private const float HardmodeDamage = 2.5f;
+		// How many tiles further someone sees from the top of a tower.
+		private const int HighUp = 15;
+		private const int ArrowSize = 10;
 
 		// The near fist in each swing frame, in art pixels from the frame's top left. Set by Tools/Make-Sprites.ps1.
 		private static readonly Vector2[] Fists = { new(13.5f, 9), new(5.5f, 15), new(6, 19) };
@@ -32,6 +35,8 @@ namespace HearthVale.Content.NPCs
 
 		private int cooldown;
 		private int patience;
+		// Whom they last shot at, and how much life it had then.
+		private int shotAt, shotAtLife;
 		private int swingTimer;
 		private int swingLength;
 		private int heldItem;
@@ -105,6 +110,14 @@ namespace HearthVale.Content.NPCs
 
 			if (Bow is Weapon bow) {
 				bool isMoving = IsTrailing(FollowDistance);
+				// Something in plain sight can still be out of reach of every arrow, behind the edge of a cliff for instance.
+				if (foe.whoAmI != shotAt || foe.life < shotAtLife)
+					patience = 0;
+				(shotAt, shotAtLife) = (foe.whoAmI, foe.life);
+				if (!IsOnCourse && ++patience > LongestFight) {
+					patience = -LongestFight;
+					return false;
+				}
 				if (!isMoving)
 					Stand(direction);
 				if (cooldown == 0) {
@@ -129,13 +142,17 @@ namespace HearthVale.Content.NPCs
 			return true;
 		}
 
-		private NPC FindFoe()
+		private NPC FindFoe() => FoeSeenFrom(IsOnTower ? (Vector2?)PastEdge(edge) : null);
+
+		/// <param name="lookout">Where they look out from on top of a tower. Null for someone with their own two feet on the ground.</param>
+		private NPC FoeSeenFrom(Vector2? lookout)
 		{
 			NPC foe = null;
-			float nearest = Sight * 16;
+			float nearest = (Sight + (lookout == null ? 0 : HighUp)) * 16;
+			(Vector2 eyes, int width, int height) = lookout is Vector2 spot ? (spot - new Vector2(ArrowSize / 2), ArrowSize, ArrowSize) : (NPC.position, NPC.width, NPC.height);
 			foreach (NPC npc in Main.ActiveNPCs) {
 				float distance = npc.Distance(NPC.Center);
-				if (distance < nearest && npc.CanBeChasedBy(NPC) && Collision.CanHitLine(NPC.position, NPC.width, NPC.height, npc.position, npc.width, npc.height)) {
+				if (distance < nearest && npc.CanBeChasedBy(NPC) && Collision.CanHitLine(eyes, width, height, npc.position, npc.width, npc.height)) {
 					foe = npc;
 					nearest = distance;
 				}
@@ -152,11 +169,17 @@ namespace HearthVale.Content.NPCs
 
 		private void Shoot(Weapon bow, NPC foe, float distance)
 		{
-			// Lead the target a little, and allow for the arrow's drop over long shots.
-			float time = distance / ArrowSpeed;
+			// Lead the target, and allow for the arrow's drop over long shots. Aiming higher makes for a longer flight,
+			// and so for a deeper drop, which a few rounds settle.
 			bool isGun = ContentSamples.ItemsByType[bow.Item].useAmmo == AmmoID.Bullet;
-			float drop = isGun ? 0 : MathF.Pow(Math.Max(0, time - 15), 2) * 0.05f;
-			Vector2 velocity = NPC.DirectionTo(foe.Center + foe.velocity * time * 0.6f - new Vector2(0, drop)) * ArrowSpeed;
+			Vector2 from = IsOnTower ? PastEdge(edge) : NPC.Center;
+			// Whoever walks keeps going, and is soon back on the ground after a jump. Whatever flies soon turns, so it is only led a little.
+			// Bullets move twice a tick.
+			Vector2 lead = (foe.noGravity ? foe.velocity * 0.6f : new Vector2(foe.velocity.X, 0)) * distance / ArrowSpeed * (isGun ? 0.5f : 1);
+			Vector2 target = foe.Center + lead, aim = target;
+			for (int i = 0; i < 4 && !isGun; i++)
+				aim.Y = target.Y - MathF.Pow(Math.Max(0, Vector2.Distance(from, aim) / ArrowSpeed - 15), 2) * 0.05f;
+			Vector2 velocity = Vector2.Normalize(aim - from) * ArrowSpeed;
 
 			heldItem = bow.Item;
 			aiming = true;
@@ -164,7 +187,7 @@ namespace HearthVale.Content.NPCs
 			swingTimer = swingLength = SwingTime;
 			SoundEngine.PlaySound(isGun ? SoundID.Item11 : SoundID.Item5, NPC.Center);
 
-			Projectile arrow = Projectile.NewProjectileDirect(NPC.GetSource_FromAI(), NPC.Center, velocity, isGun ? ProjectileID.Bullet : ProjectileID.WoodenArrowFriendly, ScaledDamage(bow), 3f, Main.myPlayer);
+			Projectile arrow = Projectile.NewProjectileDirect(NPC.GetSource_FromAI(), from, velocity, isGun ? ProjectileID.Bullet : ProjectileID.WoodenArrowFriendly, ScaledDamage(bow), 3f, Main.myPlayer);
 			arrow.npcProj = true;
 			arrow.noDropItem = true;
 		}

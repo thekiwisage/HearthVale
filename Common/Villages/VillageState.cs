@@ -336,7 +336,16 @@ namespace HearthVale.Common.Villages
 		// Before version 6, the amount of ore alone decided how well equipped the adventurers were.
 		private static readonly int[] OreForGear = { 30, 100, 220, 400 };
 
-		public IEnumerable<Blueprint> UnbuiltPlans => Blueprint.GrowthOrder.Where(p => Buildings.All(b => b.Plan != p.Key));
+		public IEnumerable<Blueprint> UnbuiltPlans => Blueprint.GrowthOrder.Where(p => Buildings.All(b => b.Plan != p.Key && b.Plan != p.Narrower?.Key) && !(p.Key == "University" && HasStudy));
+
+		/// <summary>True if the scholar works on an upper floor of the hall, for want of a plot. That is the hall's third level.</summary>
+		public bool HasStudy => Buildings.Any(b => b.Plan == Blueprint.Hall.Key && b.Level > 2);
+
+		/// <summary>What the village is putting goods by for. Null if there is nothing, or nowhere to put it.</summary>
+		public Blueprint SavingFor => IsShortOfRoom ? AwaitingGoods : NextPlan;
+
+		/// <summary>The plan the last search for land stopped at for want of goods, after passing over those with no plot. Not saved, as it is found again at once.</summary>
+		public Blueprint AwaitingGoods;
 
 		private static int[] StartingStock() => new[] { 40, 30, 20 };
 

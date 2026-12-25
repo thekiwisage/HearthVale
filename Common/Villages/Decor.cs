@@ -7,7 +7,7 @@ using Terraria.ID;
 namespace HearthVale.Common.Villages
 {
 	/// <summary>
-	/// Dresses the roads once they are sound: paving by the buildings, timber lamp posts, fences and sunflowers.
+	/// Dresses the roads once they are sound: paving by the buildings, lamp posts, fences and sunflowers.
 	/// What goes where depends only on the column, so the pattern stays put as the village grows.
 	/// </summary>
 	public static class Decor
@@ -24,7 +24,9 @@ namespace HearthVale.Common.Villages
 		private const int Reserve = 20;
 
 		/// <summary>True for the kinds of thing put up here and on bridges, which may be cleared for a new building.</summary>
-		public static bool IsOurs(Tile tile) => tile.TileType is TileID.Platforms or TileID.WoodenBeam or TileID.Torches;
+		public static bool IsOurs(Tile tile) => tile.TileType is TileID.Platforms or TileID.Torches || Blueprint.IsBeam(tile.TileType);
+
+		private static bool IsPost(Tile tile) => tile.HasTile && Blueprint.IsBeam(tile.TileType);
 
 		/// <summary>Adds one piece, or takes one away that is no longer wanted. Returns false if there is nothing to do, or nothing to spare.</summary>
 		public static bool Step(VillageState village)
@@ -47,11 +49,10 @@ namespace HearthVale.Common.Villages
 				return true;
 			if (!bridge && near <= PavedReach && (Pave(village, x, y) || PaveBelow(village, route, i)))
 				return true;
-			if (place == 0) {
-				if (near >= DoorClearance && (bridge || route.IsFlat(i)) && !IsByGreatTree(x, y) ? Lamp(village, x, y) : RemoveLamp(village, x, y))
-					return true;
-				return false;
-			}
+			if (IsLampPlace(village, route, i))
+				return Lamp(village, x, y);
+			if (place == 0 && RemoveLamp(village, x, y))
+				return true;
 			// On stairs the rail is two high, so that each length meets the next.
 			int height = !IsFenced(village, route, i) ? 0 : route.IsFlat(i) ? 1 : 2;
 			for (int up = 1; up <= 2; up++) {
@@ -72,7 +73,6 @@ namespace HearthVale.Common.Villages
 					return false;
 				if (RemoveFence(village, x, y))
 					return true;
-				static bool IsPost(Tile beside) => beside.HasTile && beside.TileType == TileID.WoodenBeam;
 				if (tile.HasTile && tile.TileType == TileID.Torches && !village.IsPlayerPlaced(x, y) && !IsPost(Main.tile[x - 1, y]) && !IsPost(Main.tile[x + 1, y])) {
 					Construction.Dig(village, x, y);
 					return true;
@@ -98,6 +98,13 @@ namespace HearthVale.Common.Villages
 
 		private static bool IsFenceBlock(int x) => x / Spacing % 2 == 0;
 
+		/// <summary>Lamps stand on the level only. On stairs there would be a gap under the post.</summary>
+		private static bool IsLampPlace(VillageState village, Roads.Route route, int i)
+		{
+			int x = route.Left + i;
+			return x % Spacing == 0 && route.IsFlat(i) && DistanceToNearest(village, x) >= DoorClearance && !IsByGreatTree(x, route.Path[i]);
+		}
+
 		/// <summary>Whether a column belongs to a stretch of fence long enough to look like one.</summary>
 		public static bool IsFenced(VillageState village, Roads.Route route, int i)
 		{
@@ -114,14 +121,15 @@ namespace HearthVale.Common.Villages
 		private static bool CanFence(VillageState village, Roads.Route route, int i)
 		{
 			int x = route.Left + i;
-			if (x % (Spacing / 2) == 0 || !IsReady(village, route, i) || DistanceToNearest(village, x) < DoorClearance)
-				return false;
 			bool bridge = route.IsBridge(i);
+			// On land, every other gap between lamps is left for a flower.
+			if (!bridge && x % (Spacing / 2) == 0 || !IsReady(village, route, i) || IsLampPlace(village, route, i) || DistanceToNearest(village, x) < DoorClearance)
+				return false;
 			if (!bridge && (!IsFenceBlock(x) || !route.IsFlat(i)) || IsByGreatTree(x, route.Path[i]))
 				return false;
 			// It goes up behind whatever is growing there.
 			Tile tile = Main.tile[x, route.Path[i] - 1];
-			return tile.WallType is WallID.None or WallID.WoodenFence && tile.LiquidAmount == 0 && !Terrain.IsGround(tile) && !village.IsPlayerPlaced(x, route.Path[i] - 1);
+			return (tile.WallType == WallID.None || Blueprint.IsFence(tile.WallType)) && tile.LiquidAmount == 0 && !Terrain.IsGround(tile) && !village.IsPlayerPlaced(x, route.Path[i] - 1);
 		}
 
 		/// <summary>The trunk of a giant hollow tree is enough to look at by itself.</summary>
@@ -199,26 +207,52 @@ namespace HearthVale.Common.Villages
 		private static bool Lamp(VillageState village, int x, int ground)
 		{
 			for (int y = ground - PostHeight; y < ground; y++) {
-				bool isPost = Main.tile[x, y].HasTile && Main.tile[x, y].TileType == TileID.WoodenBeam;
-				if (!isPost && !IsOpen(village, x, y))
+				if (!IsPost(Main.tile[x, y]) && !IsOpen(village, x, y))
 					return false;
 			}
 			for (int y = ground - 1; y >= ground - PostHeight; y--) {
-				if (!Main.tile[x, y].HasTile || Main.tile[x, y].TileType != TileID.WoodenBeam)
-					return Construction.IsHeld(x, y) || Pay(village, Good.Wood, y == ground - 1) && Construction.PlaceFitting(x, y, TileID.WoodenBeam);
+				if (!IsPost(Main.tile[x, y]))
+					return Construction.IsHeld(x, y) || Pay(village, Good.Wood, y == ground - 1) && Construction.PlaceFitting(x, y, Blueprint.BeamOf(village.Age));
 			}
+			if (Modernise(village, x, ground))
+				return true;
 			foreach (int side in new[] { -1, 1 }) {
 				int y = ground - PostHeight;
-				if (!Main.tile[x + side, y].HasTile && IsOpen(village, x + side, y) && Construction.PlaceFitting(x + side, y, TileID.Torches))
-					return true;
+				if (Main.tile[x + side, y].HasTile || !IsOpen(village, x + side, y) || !Construction.PlaceFitting(x + side, y, TileID.Torches))
+					continue;
+				Blueprint.RestyleTorch(x + side, y, village.Age);
+				Construction.Sync(x + side, y);
+				return true;
 			}
 			return false;
 		}
 
-		private static bool RemoveLamp(VillageState village, int x, int ground)
+		/// <summary>Gives a lamp the look of the present age where it stands, all at once so that its torches always have a post to hang from. Returns whether there was anything to change.</summary>
+		private static bool Modernise(VillageState village, int x, int ground)
+		{
+			int top = ground - PostHeight;
+			ushort beam = Blueprint.BeamOf(village.Age);
+			int[] posts = Enumerable.Range(top, PostHeight).Where(y => Main.tile[x, y].TileType != beam && !village.IsPlayerPlaced(x, y)).ToArray();
+			int[] torches = new[] { x - 1, x + 1 }.Where(at => Main.tile[at, top].HasTile && Main.tile[at, top].TileType == TileID.Torches
+				&& Blueprint.StyleNow(Main.tile[at, top]) != Blueprint.TorchOf(village.Age) && !village.IsPlayerPlaced(at, top)).ToArray();
+			if (posts.Length + torches.Length == 0)
+				return false;
+			if (Construction.IsHeld(x, ground - 1))
+				return true;
+			foreach (int y in posts)
+				Main.tile[x, y].TileType = beam;
+			foreach (int y in posts)
+				WorldGen.SquareTileFrame(x, y);
+			foreach (int at in torches)
+				Blueprint.RestyleTorch(at, top, village.Age);
+			Construction.Sync(x, top + 1);
+			return true;
+		}
+
+		public static bool RemoveLamp(VillageState village, int x, int ground)
 		{
 			for (int y = ground - PostHeight; y < ground; y++) {
-				if (!Main.tile[x, y].HasTile || Main.tile[x, y].TileType != TileID.WoodenBeam || village.IsPlayerPlaced(x, y))
+				if (!IsPost(Main.tile[x, y]) || village.IsPlayerPlaced(x, y) || Terrain.HoldsFitting(village, x, y))
 					continue;
 				foreach (int side in new[] { -1, 1 }) {
 					if (Main.tile[x + side, y].HasTile && Main.tile[x + side, y].TileType == TileID.Torches && !village.IsPlayerPlaced(x + side, y))
@@ -230,9 +264,9 @@ namespace HearthVale.Common.Villages
 			return false;
 		}
 
-		private static bool RemoveFence(VillageState village, int x, int y)
+		public static bool RemoveFence(VillageState village, int x, int y)
 		{
-			if (Main.tile[x, y].WallType != WallID.WoodenFence || village.IsPlayersWall(x, y))
+			if (!Blueprint.IsFence(Main.tile[x, y].WallType) || village.IsPlayerPlaced(x, y))
 				return false;
 			if (Construction.IsHeld(x, y))
 				return true;
@@ -244,15 +278,25 @@ namespace HearthVale.Common.Villages
 
 		private static bool Fence(VillageState village, int x, int y)
 		{
-			if (Main.tile[x, y].WallType != WallID.None || village.IsPlayerPlaced(x, y))
+			ushort fence = Blueprint.FenceOf(village.Age);
+			Tile tile = Main.tile[x, y];
+			bool isOlder = tile.WallType != fence && Blueprint.IsFence(tile.WallType);
+			if (tile.WallType != WallID.None && !isOlder || village.IsPlayerPlaced(x, y))
 				return false;
 			if (Construction.IsHeld(x, y))
 				return true;
+			if (isOlder) {
+				// The game will not place a wall over another. Like the reworking of the buildings, this was paid for with the age.
+				tile.WallType = fence;
+				WorldGen.SquareWallFrame(x, y);
+				Construction.Sync(x, y);
+				return true;
+			}
 			if (!Pay(village, Good.Wood, x % 4 == 0))
 				return false;
-			WorldGen.PlaceWall(x, y, WallID.WoodenFence, mute: true);
+			WorldGen.PlaceWall(x, y, fence, mute: true);
 			Construction.Sync(x, y);
-			return Main.tile[x, y].WallType == WallID.WoodenFence;
+			return tile.WallType == fence;
 		}
 
 		private static bool Flower(VillageState village, int x, int ground)

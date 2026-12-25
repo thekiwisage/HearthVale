@@ -24,11 +24,17 @@ namespace HearthVale.Common.Villages
 		private const int MostRaiders = 14;
 		private const int LateWarning = 40000;
 		private const int StartsAt = 5400;
-		private const int SpawnInterval = 45;
+		// Any later and it would be dawn before they had done much.
+		private const int LatestStart = 27000;
+		// They gather for a moment first, so that the fighters can set out to meet them.
+		private const int MusterTime = 480;
+		private const int SpawnInterval = 20;
 		private const int LeaveWithin = 1800;
 		private const int TheftSize = 6;
 		private const int WreckReach = 6;
 		private const int LessonOfWar = 6000;
+		// This many tiles below the road, a raider is not on it.
+		private const int OutOfReach = 3;
 
 		private static readonly Func<int>[] Goblins = {
 			ModContent.NPCType<GoblinRaider>, ModContent.NPCType<GoblinBowman>, ModContent.NPCType<GoblinRaider>, ModContent.NPCType<GoblinLooter>, ModContent.NPCType<GoblinBruiser>
@@ -38,8 +44,9 @@ namespace HearthVale.Common.Villages
 		};
 
 		private static int toCome, size, clock, leaving, wrecked, stolen, playerKills;
+		private static bool isLost;
 
-		/// <summary>True from when the first of them arrives until the last is gone.</summary>
+		/// <summary>True from the call to arms, shortly before the first of them arrives, until the last is gone.</summary>
 		public static bool IsOn { get; private set; }
 
 		/// <summary>True once they have had enough and are making off.</summary>
@@ -50,7 +57,7 @@ namespace HearthVale.Common.Villages
 
 		public static void Reset()
 		{
-			IsOn = false;
+			IsOn = isLost = false;
 			toCome = size = clock = leaving = wrecked = stolen = playerKills = 0;
 		}
 
@@ -68,7 +75,8 @@ namespace HearthVale.Common.Villages
 			village.IsRaidTonight = false;
 			if (village.NextRaid == 0)
 				village.NextRaid = village.Day + LeastGap;
-			if (village.Day < village.NextRaid || village.Buildings.Count(b => b.Complete) < LeastBuildings || village.NeedsRepair)
+			// The next one is only settled once this one is over.
+			if (IsOn || village.Day < village.NextRaid || village.Buildings.Count(b => b.Complete) < LeastBuildings || village.NeedsRepair)
 				return;
 			village.IsRaidTonight = true;
 			village.RaidSide = Main.rand.NextBool() ? -1 : 1;
@@ -101,8 +109,16 @@ namespace HearthVale.Common.Villages
 					village.NextRaid = village.Day + 2;
 					return;
 				}
-				if (Main.time >= StartsAt && BossHunt.Current == null)
+				if (Main.time >= StartsAt && Main.time < LatestStart && BossHunt.Current == null)
 					Begin(village);
+				return;
+			}
+
+			// A sundial can bring the morning before the first of them has come, and then nobody has won or lost anything.
+			if (Main.dayTime && toCome == size) {
+				Reset();
+				village.NextRaid = village.Day + 2;
+				VillageSystem.Announce("Raids.CalledOff", BandName(village));
 				return;
 			}
 
@@ -116,16 +132,26 @@ namespace HearthVale.Common.Villages
 				return;
 			}
 			if (IsLeaving) {
-				// Whoever has not got away by now has slipped off into the dark.
-				if (--leaving == 1) {
-					foreach (NPC npc in raiders)
-						npc.active = false;
-					toCome = 0;
-					End(village);
+				if (leaving > 1) {
+					leaving--;
+					return;
 				}
+				// Whoever has not got away by now slips off into the dark, but never while someone is looking.
+				bool isAnyoneLeft = false;
+				foreach (NPC npc in raiders) {
+					if (((Raider)npc.ModNPC).IsSeen())
+						isAnyoneLeft = true;
+					else
+						npc.active = false;
+				}
+				if (!isAnyoneLeft)
+					End(village);
 				return;
 			}
-			if (Main.dayTime || wrecked >= 12 + size * 5) {
+			bool hadTheirFill = wrecked >= 12 + size * 5;
+			if (Main.dayTime || hadTheirFill) {
+				// A straggler or two chased off at dawn is no defeat.
+				isLost = hadTheirFill || (raiders.Count + toCome) * 2 >= size;
 				leaving = LeaveWithin;
 				toCome = 0;
 			}
@@ -137,6 +163,7 @@ namespace HearthVale.Common.Villages
 			IsOn = true;
 			village.IsRaidTonight = false;
 			toCome = size = SizeFor(village);
+			clock = MusterTime;
 			VillageSystem.Announce("Raids.Begin", BandName(village), SideName(village));
 		}
 
@@ -153,7 +180,7 @@ namespace HearthVale.Common.Villages
 				return;
 			NPC npc = Main.npc[index];
 			// They grow bolder and better armed each time.
-			float strength = (1 + 0.08f * Math.Min(village.RaidsFought, 12)) * (Main.hardMode ? 2.2f : NPC.downedBoss3 ? 1.4f : 1);
+			float strength = (1 + 0.12f * Math.Min(village.RaidsFought, 12)) * (Main.hardMode ? 2.2f : NPC.downedBoss3 ? 1.4f : 1);
 			npc.lifeMax = npc.life = (int)(npc.lifeMax * strength);
 			npc.damage = npc.defDamage = (int)(npc.damage * Math.Sqrt(strength));
 			npc.netUpdate = true;
@@ -161,7 +188,7 @@ namespace HearthVale.Common.Villages
 
 		private static void End(VillageState village)
 		{
-			bool isWon = leaving == 0 || wrecked == 0 && stolen == 0;
+			bool isWon = !isLost || wrecked == 0 && stolen == 0;
 			(int kills, int damage, int taken) = (playerKills, wrecked, stolen);
 			Reset();
 			village.RaidsFought++;
@@ -195,11 +222,13 @@ namespace HearthVale.Common.Villages
 		public static Rectangle Front(VillageState village)
 		{
 			int hall = village.Hall.Area.Center.X;
-			// The one that has got furthest in is the most urgent.
-			NPC first = Main.npc.Where(n => n.active && n.ModNPC is Raider).OrderBy(n => Math.Abs(n.Center.X / 16 - hall)).FirstOrDefault();
-			(int left, int right) = Roads.Reach(village);
+			var walk = new Roads.Walk(village);
+			// Nobody can get at one down a hole or under a bridge, so it can wait. One who jumps is still on the road.
+			bool IsBelow(NPC npc) => walk.RowAt((int)(npc.Center.X / 16)) is not int row || npc.Bottom.Y / 16 > row + OutOfReach;
+			// Of the rest, the one that has got furthest in is the most urgent.
+			NPC first = Main.npc.Where(n => n.active && n.ModNPC is Raider).OrderBy(IsBelow).ThenBy(n => Math.Abs(n.Center.X / 16 - hall)).FirstOrDefault();
 			int outermost = village.RaidSide < 0 ? village.Buildings.Min(b => b.Area.Left) - 6 : village.Buildings.Max(b => b.Area.Right) + 6;
-			int x = Math.Clamp(first != null && !IsLeaving ? (int)(first.Center.X / 16) : outermost, left + 3, right - 3);
+			int x = Math.Clamp(first != null && !IsLeaving ? (int)(first.Center.X / 16) : outermost, walk.Left + 3, walk.Right - 3);
 			int top = village.Buildings.Min(b => b.Area.Top) - 60, bottom = village.Buildings.Max(b => b.GroundY) + 60;
 			return new Rectangle(x - 4, top, 9, bottom - top);
 		}

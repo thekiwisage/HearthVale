@@ -20,6 +20,7 @@ namespace HearthVale.Content.NPCs
 
 #if DEBUG
 		public int TimesMirrored { get; private set; }
+		public string WhyMirrored { get; private set; }
 
 		public void ForgetPlansForTest() => mirrorTicks = mirrorDelay = lookTimer = 0;
 #endif
@@ -31,6 +32,9 @@ namespace HearthVale.Content.NPCs
 				return;
 			mirrorTo = home;
 			mirrorTicks = MirrorTime;
+#if DEBUG
+			WhyMirrored = $"{Activity}, stuck {stuckTimer}, off the roof {offRoof / 16}, backing out {backingOut}, from {NPC.Center.X / 16:0.0},{NPC.Bottom.Y / 16:0.0} to {home}";
+#endif
 			SoundEngine.PlaySound(SoundID.Item6, NPC.Center);
 		}
 

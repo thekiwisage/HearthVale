@@ -170,7 +170,11 @@ namespace HearthVale
 			CheckIslands(report, village, Check);
 			CheckUnderworld(report, village, Check);
 			CheckBosses(report, village, Check);
+			WatchtowerTests.Run(report, village, Check);
 			CheckProgress(report, village, Check);
+			RaidTests.Run(report, village, Check);
+			AgeTests.Run(report, village, Check);
+			CheckNarrow(report, village, Check);
 
 			// Map layers and textures exist only where there is a screen, so a server can only check that the picture was packed.
 			Check("adventurer map icon packed", ModContent.GetInstance<HearthVale>().FileExists("Content/NPCs/AdventurerMapIcon.rawimg") || ModContent.GetInstance<HearthVale>().FileExists("Content/NPCs/AdventurerMapIcon.png"));
@@ -440,6 +444,38 @@ namespace HearthVale
 			foreach (Point p in planted)
 				village.PlayerPlaced.Remove(VillageState.Pack(p.X, p.Y));
 			Finish();
+			CheckTorchOnBump(report, village, Finish, check);
+		}
+
+		/// <summary>A single block sticking up out of the road is levelled, but not from under a torch of the player's.</summary>
+		private static void CheckTorchOnBump(StringBuilder report, VillageState village, Action finish, Action<string, bool> check)
+		{
+			Roads.Route route = Roads.Plan(village);
+			bool IsLevel(int i) => !route.Columns[i].Fixed && route.Columns[i].Ours && route.Columns[i].Water == 0 && !route.IsBridge(i) && route.Columns[i].Land == route.Path[i];
+			bool IsClear(int i) => Enumerable.Range(route.Path[i] - 4, 4).All(y => !Main.tile[route.Left + i, y].HasTile) && village.BuildingAt(route.Left + i, route.Path[i] - 1) == null;
+			int at = Enumerable.Range(4, Math.Max(0, route.Path.Length - 8)).FirstOrDefault(i => Enumerable.Range(i - 3, 7).All(j => IsLevel(j) && IsClear(j) && route.Path[j] == route.Path[i]));
+			if (at == 0) {
+				report.AppendLine("INFO no level road for a bump");
+				return;
+			}
+			int x = route.Left + at, y = route.Path[at] - 1;
+			Main.tile[x, y].ResetToType(TileID.Dirt);
+			Construction.Square(x, y);
+			WorldGen.PlaceTile(x, y - 1, TileID.Torches, mute: true, forced: true);
+			VillageProtection.OnPlayerPlaced(x, y - 1);
+			finish();
+			check($"a bump with the player's torch on it is left alone (at {x},{y})", Main.tile[x, y].HasTile && Main.tile[x, y - 1].HasTile && Main.tile[x, y - 1].TileType == TileID.Torches);
+			check("the road settles around it", !Roads.Grade(village));
+			VillageProtection.OnRemoved(x, y - 1, false);
+			Main.tile[x, y - 1].ClearTile();
+			finish();
+			bool isGone = !Terrain.IsGround(Main.tile[x, y]);
+			if (!isGone) {
+				Roads.Route now = Roads.Plan(village);
+				report.AppendLine("INFO bump stays: " + string.Join(" ", Enumerable.Range(x - 5, 11).Select(c => (c, i: c - now.Left)).Where(p => p.i >= 0 && p.i < now.Path.Length)
+					.Select(p => $"{p.c}[path {now.Path[p.i]} land {now.Columns[p.i].Land} ours {now.Columns[p.i].Ours} fixed {now.Columns[p.i].Fixed} bridge {now.IsBridge(p.i)}]")));
+			}
+			check("the bump goes once the torch is gone", isGone);
 		}
 
 		/// <summary>Puts the player's blocks in the way of a road, a villager, a building and a quarry in turn.</summary>
@@ -810,7 +846,8 @@ namespace HearthVale
 				adventurer.HeadHome(village);
 				adventurer.ForgetPlansForTest();
 				adventurer.LeaveCourseForTest();
-				(npc.Bottom, npc.velocity) = (new Vector2(from.X * 16 + 8, (from.Y + 1) * 16), Vector2.Zero);
+				// As if a course had just ended here.
+				(npc.Bottom, npc.velocity, npc.noTileCollide) = (new Vector2(from.X * 16 + 8, (from.Y + 1) * 16), Vector2.Zero, true);
 				(player.Bottom, player.velocity, npc.life) = (new Vector2(to.X * 16 + 8, (to.Y + 1) * 16), Vector2.Zero, npc.lifeMax);
 				adventurer.GoWith(village, 0);
 				int ticks = 0, before = adventurer.TimesMirrored, leaps = 0;
@@ -822,8 +859,10 @@ namespace HearthVale
 					var clock = System.Diagnostics.Stopwatch.StartNew();
 					npc.UpdateNPC(npc.whoAmI);
 					slowest = Math.Max(slowest, clock.Elapsed.TotalMilliseconds);
-					if (npc.Bottom.Distance(last) > 32 && adventurer.TimesMirrored == used)
+					if (npc.Bottom.Distance(last) > 32 && adventurer.TimesMirrored == used) {
 						leaps++;
+						report.AppendLine($"INFO leapt from {last / 16} to {npc.Bottom / 16} on tick {ticks}, {adventurer.Activity}, on course {adventurer.IsOnCourseForTest}, gazing {adventurer.IsUsingMirror}, speed {npc.velocity}, life {npc.life}, home {npc.homeTileX},{npc.homeTileY}, homeless {npc.homeless}");
+					}
 					ticks++;
 				}
 				int times = adventurer.TimesMirrored - before;
@@ -1666,7 +1705,9 @@ namespace HearthVale
 				Construction.Reset();
 				// The ground may be mended a row higher or lower than before.
 				string Look() => string.Concat(Enumerable.Range(-2, 5).SelectMany(dx => Enumerable.Range(-2, 5).Select(dy => Main.tile[x + dx, y + dy]).Select(t => t.HasTile && Terrain.IsGround(t) ? $"{t.TileType}/{(int)t.Slope}," : ".")));
+				// Two deep, since a dip of one is left as it is.
 				Main.tile[x, y].ClearTile();
+				Main.tile[x, y + 1].ClearTile();
 				string broken = Look();
 				float gap = -1;
 				int ticks = 0;
@@ -1771,7 +1812,9 @@ namespace HearthVale
 				if (route.Columns[i].Fixed || !route.Columns[i].Ours || route.IsBridge(i) || route.Slope(i) == SlopeType.Solid || Main.tile[x, y].TileType != TileID.StoneSlab)
 					continue;
 				slopes++;
-				if (Main.tile[x, y + 1].TileType != TileID.StoneSlab && !village.IsPlayerPlaced(x, y + 1)) {
+				// A road may cross the top of a pyramid, whose bricks are not the village's to swap.
+				bool isPavable = !Main.tile[x, y + 1].HasTile || Terrain.IsNatural(Main.tile[x, y + 1]);
+				if (isPavable && Main.tile[x, y + 1].TileType != TileID.StoneSlab && !village.IsPlayerPlaced(x, y + 1)) {
 					bare++;
 					report.AppendLine($"INFO bare under slope {x},{y + 1}: {(Main.tile[x, y + 1].HasTile ? TileID.Search.GetName(Main.tile[x, y + 1].TileType) : "nothing")}");
 				}
@@ -1928,6 +1971,7 @@ namespace HearthVale
 							report.AppendLine($"RESCUE {npc.ModNPC.Name} tick {i} from {(before.X + npc.width / 2) / 16:0},{(before.Y + npc.height) / 16:0} to {npc.Bottom.X / 16:0},{npc.Bottom.Y / 16:0}, {((Villager)npc.ModNPC).Activity}: " + string.Join(" / ", Enumerable.Range((int)(before.Y / 16) - 2, 8).Select(ty => string.Concat(Enumerable.Range((int)(before.X / 16) - 5, 12).Select(tx => !Main.tile[tx, ty].HasTile ? Main.tile[tx, ty].LiquidAmount > 0 ? "~" : "." : Terrain.IsLivingTree(Main.tile[tx, ty]) ? "L" : Main.tile[tx, ty].TileType == TileID.Platforms ? "_" : Main.tile[tx, ty].TileType == TileID.WoodenBeam ? "I" : Terrain.IsGround(Main.tile[tx, ty]) ? "#" : "f")))));
 							jumps++;
 							int bx = (int)((before.X + 9) / 16), by = (int)((before.Y + 40) / 16);
+							report.AppendLine($"INFO why: {((Villager)npc.ModNPC).WhyMirrored}");
 							report.AppendLine($"INFO {npc.TypeName} was stuck at {bx},{by}, walking {npc.direction}, {(npc.ModNPC as Villager)?.Activity}, tick {i}, now at {npc.Center / 16}");
 							for (int y = by - 6; y <= by + 2; y++) {
 								report.Append("NEAR ");
@@ -1940,7 +1984,7 @@ namespace HearthVale
 						}
 					}
 				}
-				report.AppendLine($"INFO moved by rescue (day={day}): {jumps}");
+				check($"nobody in the village needs the mirror (day={day}, {jumps})", jumps == 0);
 				// A long trip begun before dusk may end well into the night, which is longer than the time above.
 				bool IsOut() => village.Villagers.Any(v => VillageSystem.FindNpc(v.Id)?.ModNPC is Villager { Activity: Activity.Exploring or Activity.Returning or Activity.GoingHome });
 				int extra = 0;
@@ -1955,7 +1999,7 @@ namespace HearthVale
 					if (npc == null)
 						check($"{v.Profession} still present (day={day})", false);
 					else if (!day && v.Profession == Profession.Guard)
-						check($"Guard on watch outside (at {npc.Center.X / 16:0.0}, home {VillageSystem.HomeOf(v).Area})", Math.Abs(npc.Center.X / 16 - VillageSystem.HomeOf(v).Area.Center.X) < VillageSystem.HomeOf(v).Area.Width / 2 + 5);
+						check($"Guard on watch outside (at {npc.Center.X / 16:0.0},{npc.Bottom.Y / 16:0.0}, {((Villager)npc.ModNPC).Activity}, home {VillageSystem.HomeOf(v).Area}, monsters {string.Join(" ", Main.npc.Where(n => n.active && n.CanBeChasedBy() && n.Distance(npc.Center) < 800).Select(n => $"{n.TypeName}@{n.Center.X / 16:0},{n.Center.Y / 16:0}"))})", Math.Abs(npc.Center.X / 16 - VillageSystem.HomeOf(v).Area.Center.X) < VillageSystem.HomeOf(v).Area.Width / 2 + 5);
 					else if (!day && village.BedOf(v) is (Building house, Furnishing bed))
 						check($"{v.Profession}{v.Id} asleep in bed (at {npc.Center.X / 16:0.0},{npc.Bottom.Y / 16:0.0}, {((Villager)npc.ModNPC).Activity}, bed {house.Plan} {house.Position.X + bed.X},{house.Position.Y + bed.Y})", ((Villager)npc.ModNPC).IsInBed && Math.Abs(npc.Center.X / 16 - (house.Position.X + bed.X + 1)) < 1 && Math.Abs(npc.Bottom.Y / 16 - (house.Position.Y + bed.Y + 1)) < 1);
 					else if (!day)
@@ -2069,6 +2113,15 @@ namespace HearthVale
 			// A raid from the warning to the end.
 			Stock();
 			EndFight(village, Main.player[0]);
+			// The boss fights left them all over the world. On most nights they would be at home.
+			foreach (NPC npc in Main.ActiveNPCs) {
+				if (npc.ModNPC is not Villager { VillagerId: >= 0 } villager)
+					continue;
+				Building home = VillageSystem.HomeOf(village.Find(villager.VillagerId));
+				villager.LeaveCourseForTest();
+				villager.ForgetPlansForTest();
+				(npc.Bottom, npc.velocity, npc.life) = (new Vector2(home.Area.Center.X * 16, home.GroundY * 16), Vector2.Zero, npc.lifeMax);
+			}
 			int damageBefore = Damage();
 			village.NeedsRepair = false;
 			village.NextRaid = village.Day;
@@ -2081,8 +2134,8 @@ namespace HearthVale
 			Main.time = 6000;
 			int raiders = 0, most = 0, ticks = 0;
 			for (; ticks < 20000 && (ticks < 10 || Raids.IsOn); ticks++) {
-				// Dawn comes early if neither side can finish it.
-				if (ticks == 5000)
+				// Dawn comes early if neither side can finish it. By then even a raider down a hole has had time to give up.
+				if (ticks == 8000)
 					Main.dayTime = true;
 				system.PostUpdateWorld();
 				foreach (NPC npc in Main.ActiveNPCs)
@@ -2167,6 +2220,41 @@ namespace HearthVale
 			(NPC.downedSlimeKing, NPC.downedBoss1) = (slime, eye);
 		}
 
+		/// <summary>Has the mason put up every design for narrow plots, whether or not this village needed one. Comes last, since it brings in more people.</summary>
+		private static void CheckNarrow(StringBuilder report, VillageState village, Action<string, bool> check)
+		{
+			var system = ModContent.GetInstance<VillageSystem>();
+			foreach (Blueprint usual in Blueprint.GrowthOrder.Where(p => p.Narrower != null)) {
+				Blueprint plan = usual.Narrower;
+				check($"{plan.Key} is narrower and costs no more", plan.Width < usual.Width && plan.Wood <= usual.Wood && plan.Stone <= usual.Stone && plan.Resident == usual.Resident);
+				report.AppendLine($"INFO {usual.Key} here is {village.Buildings.Find(b => b.Plan == usual.Key || b.Plan == plan.Key)?.Plan ?? (village.HasStudy ? "the study in the hall" : "missing")}");
+				var only = new VillageState { Buildings = { village.Hall, new Building { Plan = plan.Key, Complete = true } } };
+				check($"{plan.Key} counts as the {usual.Key}", only.UnbuiltPlans.All(p => p.Key != usual.Key));
+				if (PlotFinder.TryFind(village, plan) is not Building site) {
+					report.AppendLine($"INFO no plot left to try {plan.Key} on");
+					continue;
+				}
+				site.Style = village.Age;
+				village.Buildings.Add(site);
+				Decor.Clear(village, site);
+				Main.dayTime = true;
+				Main.time = 10000;
+				int ticks = 0;
+				for (; ticks < 100000 && !(site.Complete && plan.Furnishings.All(f => Blueprint.IsFurnished(site, f))); ticks++) {
+					foreach (Good good in Enum.GetValues<Good>())
+						village[good] = 1000;
+					system.PostUpdateWorld();
+					// Someone standing where a door belongs has to be able to move on.
+					foreach (NPC npc in Main.ActiveNPCs)
+						npc.UpdateNPC(npc.whoAmI);
+				}
+				var lacking = plan.Furnishings.Where(f => !Blueprint.IsFurnished(site, f)).Select(f => $"{f.Tile}@{f.X},{f.Y}").ToList();
+				check($"{plan.Key} is built and furnished in {ticks} ticks {string.Join(" ", lacking)}", site.Complete && lacking.Count == 0 && MissingBlocks(report, site) == 0);
+				VillagerRecord resident = village.Villagers.LastOrDefault(v => v.Home == village.Buildings.IndexOf(site));
+				check($"{plan.Key} has someone living in it, with the bed there", resident?.Profession == plan.Resident && village.BedOf(resident)?.Building == site);
+			}
+		}
+
 		private static void CheckRepair(VillageState village, Action<string, bool> check)
 		{
 			village[Good.Wood] = village[Good.Stone] = 100;
@@ -2220,7 +2308,11 @@ namespace HearthVale
 
 			check("shops registered", new[] { "Merchant", "Blacksmith" }.All(n => NPCShopDatabase.TryGetNPCShop($"HearthVale/{n}/Shop", out _)));
 			string[] keys = Quest.Story.Concat(Quest.Errands).SelectMany(q => new[] { q.Title, q.Offer, q.Thanks }).ToArray();
+			// Only someone who has not beaten the Eye yet was sent for the seal too early.
+			bool eye = NPC.downedBoss1;
+			NPC.downedBoss1 = false;
 			var old = QuestLog.Load(new TagCompound { ["storyStage"] = 1, ["storyAccepted"] = true });
+			NPC.downedBoss1 = eye;
 			check("old seal quest replaced by a gentler one", old.Story?.Key == "Stores" && !old.StoryAccepted);
 			var texts = Enum.GetNames<Profession>().SelectMany(p => new[] { $"Activities.Working.{p}", $"Activities.Traveling.{p}" })
 				.Concat(Enum.GetNames<Activity>().Where(a => a is not ("Working" or "Traveling")).Select(a => $"Activities.{a}"))
@@ -2291,6 +2383,51 @@ namespace HearthVale
 			// The last ten seconds without help show whether the leaks are really stopped.
 			check($"shaft stays dry ({Wet()} wet)", Wet() == 0);
 
+			// Sand that slides in, steps that burn away, and a block of the player's.
+			int sandy = quarry.Mouth.Y + 41;
+			for (int y = sandy; y < sandy + 3; y++) {
+				for (int x = quarry.Mouth.X; x < right; x++) {
+					if (!Main.tile[x, y].HasTile)
+						WorldGen.PlaceTile(x, y, TileID.Sand, mute: true, forced: true);
+				}
+			}
+			for (int x = quarry.Mouth.X; x < right; x++)
+				Main.tile[x, sandy + 10].ClearTile();
+			var kept = new Point(Enumerable.Range(quarry.Mouth.X, Quarry.Width).First(x => !Main.tile[x, sandy + 20].HasTile), sandy + 20);
+			WorldGen.PlaceTile(kept.X, kept.Y, TileID.Dirt, mute: true, forced: true);
+			VillageProtection.OnPlayerPlaced(kept.X, kept.Y);
+			// Sand of the player's that has come down from higher up.
+			foreach (int y in Enumerable.Range(sandy + 24, 10).Where(y => Enumerable.Range(quarry.Mouth.X, Quarry.Width).Count(x => Main.tile[x, y].HasTile) > 2))
+				report.AppendLine($"INFO row {y} of the shaft holds {string.Join(" ", Enumerable.Range(quarry.Mouth.X, Quarry.Width).Select(x => Main.tile[x, y].HasTile ? TileID.Search.GetName(Main.tile[x, y].TileType) : "."))}");
+			Point fallen = Enumerable.Range(sandy + 30, 30).SelectMany(y => Enumerable.Range(quarry.Mouth.X, Quarry.Width).Select(x => new Point(x, y))).First(p => !Main.tile[p.X, p.Y].HasTile && !Main.tile[p.X, p.Y - 3].HasTile);
+			VillageProtection.OnPlayerPlaced(fallen.X, fallen.Y - 3);
+			Main.tile[fallen.X, fallen.Y].ResetToType(TileID.Sand);
+			string before1 = StairTrouble(quarry);
+			quarry.Tend(village);
+			check("the player's fallen sand stays, and is still theirs", Main.tile[fallen.X, fallen.Y].HasTile && village.IsPlayersTile(fallen.X, fallen.Y));
+			village.PlayerPlaced.Remove(VillageState.Pack(fallen.X, fallen.Y));
+			Main.tile[fallen.X, fallen.Y].ClearTile();
+			// Obsidian from water and lava that met there, with a pickaxe that could not break it elsewhere.
+			int pick = village.PickTier;
+			village.PickTier = 0;
+			Main.tile[Enumerable.Range(quarry.Mouth.X, Quarry.Width).First(x => !Main.tile[x, sandy + 15].HasTile), sandy + 15].ResetToType(TileID.Obsidian);
+			// Lava coming through where a stalactite hangs in the side.
+			Tile hanging = Main.tile[quarry.Mouth.X - 1, sandy + 17];
+			bool isBare = !village.IsPlayerPlaced(quarry.Mouth.X - 1, sandy + 17) && !village.IsSupport(quarry.Mouth.X - 1, sandy + 17);
+			if (isBare) {
+				hanging.ResetToType(TileID.Stalactite);
+				hanging.TileFrameY = 72;
+				hanging.LiquidType = LiquidID.Lava;
+				hanging.LiquidAmount = 200;
+			}
+			TendFor(village, 600);
+			village.PickTier = pick;
+			check($"a leak behind a stalactite is bricked up ({(hanging.HasTile ? TileID.Search.GetName(hanging.TileType) : "nothing")}, {hanging.LiquidAmount} liquid)", !isBare || Terrain.IsGround(hanging) && hanging.LiquidAmount == 0);
+			check($"sand and lost steps are put right (before: {before1}; after: {StairTrouble(quarry)})", StairTrouble(quarry) == $"0 missing, 1 blocked at {kept.Y}");
+			check("the player's block in the shaft stays", Main.tile[kept.X, kept.Y].HasTile && Main.tile[kept.X, kept.Y].TileType == TileID.Dirt);
+			village.PlayerPlaced.Remove(VillageState.Pack(kept.X, kept.Y));
+			quarry.Tend(village);
+
 			// The quarrier climbs down there and gets to work.
 			int before = Unlaid();
 			NPC digger = VillageSystem.FindNpc(quarry.Digger);
@@ -2333,6 +2470,32 @@ namespace HearthVale
 				}
 				report.AppendLine();
 			}
+		}
+
+		/// <summary>Lets liquids and falling sand move, with the village looking after its shafts once a second as in VillageSystem.PostUpdateWorld.</summary>
+		private static void TendFor(VillageState village, int ticks)
+		{
+			for (int i = 0; i < ticks; i++) {
+				if (i % 60 == 0) {
+					foreach (Quarry quarry in village.Quarries)
+						quarry.Tend(village);
+				}
+				Liquid.UpdateLiquid();
+				foreach (Projectile p in Main.ActiveProjectiles)
+					p.Update(p.whoAmI);
+			}
+		}
+
+		/// <summary>Counts the rows of a shaft without a step, and those with a block in them, and says where the first few are. Treasure left standing counts as neither.</summary>
+		private static string StairTrouble(Quarry quarry)
+		{
+			var columns = Enumerable.Range(quarry.Mouth.X, Quarry.Width).ToList();
+			bool IsTreasure(int x, int y) => Enumerable.Range(y - 1, 2).Any(r => Main.tile[x, r].HasTile && (Main.tileContainer[Main.tile[x, r].TileType] || Main.tile[x, r].TileType is TileID.Heart or TileID.ShadowOrbs or TileID.DemonAltar));
+			var rows = Enumerable.Range(quarry.Mouth.Y + 1, Math.Max(0, quarry.Depth - 1)).Where(y => !columns.Any(x => IsTreasure(x, y))).ToList();
+			var missing = rows.Where(y => !columns.Any(x => Main.tile[x, y].HasTile && Main.tile[x, y].TileType == TileID.Platforms)).ToList();
+			var blocked = rows.Where(y => columns.Any(x => Terrain.IsGround(Main.tile[x, y]))).ToList();
+			static string At(List<int> list) => list.Count == 0 ? "" : $" at {string.Join(" ", list.Take(6))}";
+			return $"{missing.Count} missing{At(missing)}, {blocked.Count} blocked{At(blocked)}";
 		}
 
 		/// <summary>Digs without waiting for anyone to walk there.</summary>
@@ -2412,6 +2575,10 @@ namespace HearthVale
 			player.ZoneOverworldHeight = true;
 			village.Standing = 10;
 			int gear = village.Gear, guardGear = village.GuardGear;
+			// The world may be one where the Eye is beaten already.
+			bool isBeaten = NPC.downedBoss1;
+			NPC.downedBoss1 = false;
+			village.Heralded.Remove("Eye");
 
 			village.Gear = 0;
 			check("not ready for the Eye without weapons", BossHunt.Ready(village).All(b => b.Key != "Eye"));
@@ -2447,7 +2614,21 @@ namespace HearthVale
 					((Adventurer)npc.ModNPC).GoWith(village, 0);
 				int journey = 0;
 				Villager.SeekLog.Clear();
+				report.AppendLine($"INFO stairs before the journey: {string.Join("; ", village.Quarries.Select(q => $"{q.Mouth.X} {StairTrouble(q)}"))}");
+				// It ends with the longest the stairs ever go without being looked after, to show that nothing still leaks in.
+				TendFor(village, 1200);
+				string tended = string.Join("; ", village.Quarries.Select(StairTrouble));
+				check($"the stairs hold between one look and the next ({tended})", village.Quarries.All(q => StairTrouble(q) == "0 missing, 0 blocked"));
+				foreach (Quarry leaky in village.Quarries.Where(q => StairTrouble(q) != "0 missing, 0 blocked")) {
+					// The rows it names, such as "2 missing at 915 916", and what lies beside them.
+					int row = int.TryParse(StairTrouble(leaky).Split(" at ").ElementAtOrDefault(1)?.Split(' ', ',')[0], out int named) ? named : leaky.Mouth.Y + 1;
+					report.AppendLine("INFO beside: " + string.Join(" ", Enumerable.Range(row - 14, 18).SelectMany(y => new[] { leaky.Mouth.X - 1, leaky.Mouth.X + Quarry.Width }.Select(x => $"{x},{y}:{(Main.tile[x, y].HasTile ? TileID.Search.GetName(Main.tile[x, y].TileType) : "-")}/{Main.tile[x, y].LiquidAmount}"))));
+					DrawAround(report, leaky.Mouth.X - 14, leaky.Mouth.X + 22, row - 14, row + 6, new Point(leaky.Mouth.X, row));
+					report.AppendLine($"INFO pickaxe {village.PickTier}, in the way: " + string.Join(" ", Enumerable.Range(leaky.Mouth.Y + 1, leaky.Depth - 1).SelectMany(y => Enumerable.Range(leaky.Mouth.X, Quarry.Width).Where(x => Terrain.IsGround(Main.tile[x, y])).Select(x => $"{x},{y}:{TileID.Search.GetName(Main.tile[x, y].TileType)}")).Take(20)));
+				}
 				for (; journey < 12000 && party.Any(n => n.active && n.Distance(player.Center) > 16 * 20); journey++) {
+					if (journey % 60 == 0)
+						TendFor(village, 60);
 					foreach (NPC npc in party.Where(n => n.active))
 						npc.UpdateNPC(npc.whoAmI);
 				}
@@ -2474,6 +2655,7 @@ namespace HearthVale
 			}
 			player.active = false;
 			(village.Gear, village.GuardGear) = (gear, guardGear);
+			NPC.downedBoss1 = isBeaten;
 			Main.dayTime = true;
 		}
 
@@ -2522,7 +2704,8 @@ namespace HearthVale
 			var joined = new HashSet<Profession>();
 			int lost = 0, deaths = village.Villagers.Count(v => !v.Alive), farthest = 0;
 			int i = 0;
-			for (; i < ticks; i++) {
+			// The way may lead through ruins and under rock for a while, with no clear shot at the boss.
+			for (; i < ticks || lost == 0 && i < ticks * 2; i++) {
 				NPC boss = Main.npc.FirstOrDefault(n => n.active && n.type == type);
 				if (boss == null)
 					break;

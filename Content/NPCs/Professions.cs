@@ -319,7 +319,7 @@ namespace HearthVale.Content.NPCs
 				Finish = () => {
 					Tile tile = Main.tile[block.X, block.Y];
 					// Working at it may have knocked off the grass, or something may have fallen into its place.
-					if (!tile.HasTile || village.IsPlayerPlaced(block.X, block.Y) || village.IsSupport(block.X, block.Y) || !Outfitting.CanMine(village, tile.TileType))
+					if (!tile.HasTile || village.IsPlayerPlaced(block.X, block.Y) || village.IsSupport(block.X, block.Y) || Terrain.HoldsFitting(village, block.X, block.Y) || !Outfitting.CanMine(village, tile.TileType))
 						return;
 					int ore = Ores.ItemFor(tile.TileType);
 					bool isSoil = ore == 0 && !IsStone(tile.TileType);
@@ -377,7 +377,11 @@ namespace HearthVale.Content.NPCs
 		protected override int Sight => VillageSystem.Village?.Knows("Beacons") == true ? 50 : 35;
 		protected override bool KeepsWatch => true;
 		protected override bool Defends => true;
+		protected override bool MansTower => true;
 		protected override int RestTime => 120;
+
+		public override string DescribeActivity() =>
+			IsOnTower && Activity == Activity.OnWatch ? VillageSystem.Text("Activities.OnTower") : base.DescribeActivity();
 
 		protected override bool Collects(Item item) => item.type is ItemID.WoodenArrow or ItemID.Lens;
 

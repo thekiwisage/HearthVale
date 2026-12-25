@@ -55,8 +55,9 @@ namespace HearthVale.Common.Villages
 		/// <summary>Takes away any such backing left hanging in the air above the ground.</summary>
 		public static void ClearEarthWalls(int x, int ground, int height)
 		{
-			for (int y = ground - height; y < ground; y++) {
-				if (!IsEarthWall(Main.tile[x, y]) || IsGround(Main.tile[x, y]) || VillageSystem.Village?.IsPlayersWall(x, y) == true)
+			// Behind the surface itself it would show above the edge.
+			for (int y = ground - height; y <= ground; y++) {
+				if (!IsEarthWall(Main.tile[x, y]) || y < ground && IsGround(Main.tile[x, y]) || VillageSystem.Village?.IsPlayerPlaced(x, y) == true)
 					continue;
 				if (Construction.IsHeld(x, y))
 					return;
@@ -64,6 +65,15 @@ namespace HearthVale.Common.Villages
 				WorldGen.SquareWallFrame(x, y);
 				Construction.Sync(x, y);
 			}
+		}
+
+		/// <summary>True if a torch or the like of the player's hangs on this block, or stands on it.</summary>
+		public static bool HoldsFitting(VillageState village, int x, int y)
+		{
+			bool IsFitting(int column, int row) => Main.tile[column, row].HasTile && !IsGround(Main.tile[column, row]) && village.IsPlayersTile(column, row);
+			// What stands on ground of its own does not need the block beside it.
+			bool Hangs(int column) => IsFitting(column, y) && !TileID.Sets.IsATreeTrunk[Main.tile[column, y].TileType] && !IsGround(Main.tile[column, ObjectAt(column, y)?.Bottom ?? y + 1]);
+			return Hangs(x - 1) || Hangs(x + 1) || IsFitting(x, y - 1) || IsFitting(x, y + 1);
 		}
 
 		/// <summary>The giant hollow trees that some worlds have. Roads pass straight through them.</summary>

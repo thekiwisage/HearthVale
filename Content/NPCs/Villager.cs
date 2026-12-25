@@ -53,6 +53,8 @@ namespace HearthVale.Content.NPCs
 		private float lastTarget;
 		private float closest;
 		private int stuckTimer;
+		// Where someone on a roof is heading to get off it.
+		private float? offRoof;
 
 		// Set while backing out of somewhere there is no way through.
 		private int backingOut;
@@ -156,6 +158,7 @@ namespace HearthVale.Content.NPCs
 				fightingDirection = 0;
 				travelDirection = 0;
 			}
+			else if (!talking && ManTower(village)) { }
 			else if (!talking && Fight(village)) {
 				// Monsters come before work and sleep.
 				Activity = Activity.Fighting;
@@ -200,8 +203,8 @@ namespace HearthVale.Content.NPCs
 			if (IsOffGround)
 				return false;
 
-			// Once home at night, stay in.
-			if (NPC.ai[0] == Walking && (Main.dayTime || !isHome))
+			// Once home at night, stay in. The raiders may be right by the tower that someone is on the way to.
+			if (NPC.ai[0] == Walking && (Main.dayTime || !isHome || tower != null))
 				OpenDoorAhead();
 			return true;
 		}
@@ -215,7 +218,13 @@ namespace HearthVale.Content.NPCs
 				BackOut(village);
 				return;
 			}
-			MoveToward(destination.Center.X * 16 + 8, chasing: false);
+			// Up on a roof they are right above the place, and would never get any nearer to it. Off at the nearest edge.
+			// Turning back in mid-air would only land them on it again.
+			if (RoofUnderfoot(village) is Building house)
+				offRoof ??= NPC.Center.X < house.Area.Center.X * 16 + 8 ? house.Area.Left * 16 - 24 : house.Area.Right * 16 + 24;
+			else if (NPC.velocity.Y == 0)
+				offRoof = null;
+			MoveToward(offRoof ?? destination.Center.X * 16 + 8, chasing: false);
 
 			if (stuckTimer == ComplainAfter) {
 				int front = (int)(NPC.Center.X / 16) + (travelDirection < 0 ? -3 : 0), feet = (int)(NPC.Bottom.Y / 16);
@@ -316,7 +325,24 @@ namespace HearthVale.Content.NPCs
 
 		private bool IsInside(Rectangle tiles) =>
 			NPC.Center.X > tiles.Left * 16 && NPC.Center.X < tiles.Right * 16
-			&& NPC.Center.Y > tiles.Top * 16 && NPC.Center.Y < tiles.Bottom * 16;
+			&& NPC.Center.Y > tiles.Top * 16 && NPC.Center.Y < tiles.Bottom * 16
+			&& RoofUnderfoot(VillageSystem.Village) == null;
+
+		/// <summary>The building whose roof they are standing on, or null. Indoors there is a wall behind them.</summary>
+		private Building RoofUnderfoot(VillageState village)
+		{
+			if (village == null || NPC.velocity.Y != 0)
+				return null;
+			int feet = (int)((NPC.Bottom.Y + 4) / 16);
+			// The game holds a body up for as long as any part of it is over a block.
+			for (int x = (int)(NPC.Left.X / 16); x * 16 < NPC.Right.X; x++) {
+				// Something loose under the eaves is no roof, nor is the side of a room that they are pressed against.
+				if (Main.tile[x, feet - 1].WallType == WallID.None && !Terrain.IsGround(Main.tile[x, feet - 1]) && Terrain.IsGround(Main.tile[x, feet]) && village.BuildingAt(x, feet) is Building house && feet < house.GroundY
+					&& house.Blueprint.TileAt(x - house.Position.X, feet - house.Position.Y) >= 0)
+					return house;
+			}
+			return null;
+		}
 
 		// Vanilla only opens doors for true town NPCs. This runs before its AI, which turns around at a closed door.
 		private void OpenDoorAhead()
