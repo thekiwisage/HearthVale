@@ -1,1 +1,27 @@
+WorldGen.Founding: Settling a village
 
+NPCs: {
+	Reeve.DisplayName: Reeve
+	Mason.DisplayName: Mason
+	Farmer.DisplayName: Farmer
+}
+
+Dialogue: {
+	Reeve: {
+		0: Welcome to Hearthvale, traveler. It is one hall today. Give us time.
+		1: Our forebears raised the great Dungeon. We mean to build something kinder.
+		2: Someone must keep the accounts, even when there is nothing yet to count.
+	}
+
+	Mason: {
+		0: Good stone, this. It will outlast the both of us.
+		1: My grandmother's grandmother cut bricks for the Dungeon. We don't speak of what moved in after.
+		2: Mind the walls. I only just got them straight.
+	}
+
+	Farmer: {
+		0: The soil is honest here. Slimes are another matter.
+		1: If the moon rises red, get indoors. That's all the wisdom I have.
+		2: One good harvest and we'll have mouths enough to fill a second house.
+	}
+}

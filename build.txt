@@ -1,3 +1,4 @@
-displayName = HearthVale
+displayName = Hearthvale
 author = TheKiwiSage
 version = 0.1
+buildIgnore = *.csproj, *.user, *.sln, .vs\*, .git\*, .gitignore, .gitattributes, bin\*, obj\*, Tools\*, Properties\*, README.md
