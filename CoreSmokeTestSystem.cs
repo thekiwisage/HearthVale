@@ -105,6 +105,10 @@ namespace HearthVale
 			CheckUnderworld(report, village, Check);
 			CheckBosses(report, village, Check);
 
+			// Map layers and textures exist only where there is a screen, so a server can only check that the picture was packed.
+			Check("adventurer map icon packed", ModContent.GetInstance<HearthVale>().FileExists("Content/NPCs/AdventurerMapIcon.rawimg") || ModContent.GetInstance<HearthVale>().FileExists("Content/NPCs/AdventurerMapIcon.png"));
+			report.AppendLine($"INFO map layer loaded here: {ModContent.GetInstance<AdventurerMapLayer>() != null}, has asset {ModContent.HasAsset("HearthVale/Content/NPCs/AdventurerMapIcon")}");
+
 			var copy = VillageState.Load(village.Save());
 			Check("save round trip", Bytes(copy).SequenceEqual(Bytes(village)));
 		}
