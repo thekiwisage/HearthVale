@@ -18,13 +18,8 @@ namespace HearthVale.Common.Villages
 
 		// Part-units carried between ticks. Losing them on exit costs the village less than one item.
 		private static readonly double[] Partial = new double[3];
-		private static int soldTowardsStanding;
 
-		public static void Reset()
-		{
-			Array.Clear(Partial);
-			soldTowardsStanding = 0;
-		}
+		public static void Reset() => Array.Clear(Partial);
 
 		/// <summary>Units the village gathers in a full working day.</summary>
 		public static double DailyYield(VillageState village, Good good)
@@ -48,7 +43,7 @@ namespace HearthVale.Common.Villages
 			return good switch {
 				Good.Wood => 80 * Workers(Profession.Woodcutter),
 				Good.Stone => 60 * Workers(Profession.Quarrier),
-				_ => 30 * Workers(Profession.Farmer)
+				_ => (village.Knows("CropRotation") ? 45 : 30) * Workers(Profession.Farmer)
 			};
 		}
 
@@ -122,12 +117,16 @@ namespace HearthVale.Common.Villages
 			if (total == 0)
 				return VillageSystem.Text("Village.NothingToSell", Needs(village));
 
-			int pay = Math.Max(1, total / GoodsPerDenier);
-			player.QuickSpawnItem(player.GetSource_GiftOrReward(), ModContent.ItemType<Denier>(), pay);
+			village.Unpaid += total;
+			int rate = village.Knows("Ledger") ? GoodsPerDenier - 2 : GoodsPerDenier;
+			int pay = village.Unpaid / rate;
+			village.Unpaid %= rate;
+			if (pay > 0)
+				player.QuickSpawnItem(player.GetSource_GiftOrReward(), ModContent.ItemType<Denier>(), pay);
 
 			foreach (Good good in Enum.GetValues<Good>())
 				Thank(village, good, bought[(int)good]);
-			return VillageSystem.Text("Village.Sold", bought[0], bought[1], bought[2], pay);
+			return VillageSystem.Text(pay > 0 ? "Village.Sold" : "Village.SoldLittle", bought[0], bought[1], bought[2], pay);
 		}
 
 		/// <summary>Credits the player with goods they have provided.</summary>
@@ -135,9 +134,9 @@ namespace HearthVale.Common.Villages
 		{
 			if (good != Good.Food)
 				village.Contributed += goods;
-			soldTowardsStanding += goods;
-			Reputation.Change(village, soldTowardsStanding / GoodsPerStanding);
-			soldTowardsStanding %= GoodsPerStanding;
+			village.TowardsStanding += goods;
+			Reputation.Change(village, village.TowardsStanding / GoodsPerStanding);
+			village.TowardsStanding %= GoodsPerStanding;
 		}
 
 		public static string Needs(VillageState village)

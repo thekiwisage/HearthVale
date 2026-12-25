@@ -31,7 +31,9 @@ namespace HearthVale.Common.Quests
 
 		public static string RankName(Rank rank) => VillageSystem.Text($"Ranks.{rank}");
 
-		public static double PriceMultiplier(VillageState village) => RankOf(village) switch {
+		public static double PriceMultiplier(VillageState village) => (village.Knows("Ledger") ? 0.9 : 1) * RankMultiplier(village);
+
+		private static double RankMultiplier(VillageState village) => RankOf(village) switch {
 			Rank.Distrusted => 1.5,
 			Rank.Friend => 0.9,
 			Rank.Trusted => 0.8,

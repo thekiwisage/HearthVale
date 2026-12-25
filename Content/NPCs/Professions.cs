@@ -34,12 +34,12 @@ namespace HearthVale.Content.NPCs
 			if (village == null)
 				return base.GetChat();
 
-			string work = village.Site is Building site ? VillageSystem.Text("Village.Building", VillageSystem.BuildingName(site.Plan))
+			string work = village.Site is Building site ? VillageSystem.Text("Village.Building", VillageSystem.BuildingName(site.Blueprint.Key))
 				: village.NextPlan is not Blueprint next ? VillageSystem.Text("Village.AllBuilt")
-				: village.NoRoom ? VillageSystem.Text("Village.NoRoom", VillageSystem.BuildingName(next.Key))
+				: village.IsShortOfRoom ? VillageSystem.Text("Village.NoRoom", VillageSystem.BuildingName(next.Key))
 				: VillageSystem.Text("Village.Saving", VillageSystem.BuildingName(next.Key), Math.Min(village[Good.Wood], next.Wood), next.Wood, Math.Min(village[Good.Stone], next.Stone), next.Stone);
 			string rank = Reputation.RankName(Reputation.RankOf(village));
-			return $"{base.GetChat()}\n\n{work}\n{VillageSystem.Text("Village.Standing", rank, village.Standing)}";
+			return $"{base.GetChat()}\n\n{work}\n{Ages.Describe(village)}\n{VillageSystem.Text("Village.Standing", rank, village.Standing)}";
 		}
 
 		public override void SetChatButtons(ref string button, ref string button2)
@@ -69,21 +69,24 @@ namespace HearthVale.Content.NPCs
 		protected override Weapon Melee => new(ItemID.IronHammer, 14, 50);
 
 		// No breaks while there is something to build.
-		protected override int RestTime => VillageSystem.Village?.Site != null ? 0 : 600;
+		protected override int RestTime => VillageSystem.Village?.Site != null || Construction.WorkSpot != null ? 0 : 600;
 
 		protected override bool Collects(Item item) => VillageSystem.Village?.Site == null && item.type is ItemID.StoneBlock or ItemID.ClayBlock;
 
 		protected override Job FindJob(VillageState village, VillagerRecord record)
 		{
+			// Roads come first, since the way to a new site may not be safe without one.
+			if (Construction.WorkSpot is Point spot)
+				return new Job { Place = new Rectangle(spot.X - 3, spot.Y - 25, 7, 50), Ticks = 60 };
 			// Construction swings the hammer as each piece goes up.
 			if (village.Site is Building site) {
 				Rectangle area = site.Area;
 				area.Inflate(3, 20);
-				return new Job { Place = area, Ticks = 60 };
+				return new Job { Place = area, Ticks = 60, IsMoot = () => Construction.WorkSpot != null };
 			}
 			// Otherwise, check the older buildings over.
 			Building building = Main.rand.Next(village.Buildings);
-			return new Job { Place = Middle(building.Area), Ticks = 1200, Strike = () => { } };
+			return new Job { Place = Middle(building.Area), Ticks = 1200, Strike = () => { }, IsMoot = () => Construction.WorkSpot != null || VillageSystem.Village?.Site != null };
 		}
 	}
 
@@ -126,7 +129,7 @@ namespace HearthVale.Content.NPCs
 			Finish = () => {
 				if (Main.tile[x, y].HasTile && Main.tileCut[Main.tile[x, y].TileType] && !village.IsPlayerPlaced(x, y))
 					Construction.Dig(village, x, y);
-				Carry(Good.Food, 1);
+				Carry(Good.Food, village.Knows("CropRotation") && Main.rand.NextBool() ? 2 : 1);
 			}
 		};
 	}
@@ -179,6 +182,7 @@ namespace HearthVale.Content.NPCs
 				Place = Around(x, y),
 				Target = new Point(x, y),
 				Ticks = 500,
+				Says = "Planting",
 				Strike = () => { },
 				Finish = () => {
 					if (!Main.tile[x, y].HasTile)
@@ -223,15 +227,21 @@ namespace HearthVale.Content.NPCs
 
 		protected override Weapon Melee => new(Outfitting.Pickaxe(VillageSystem.Village), 22, 35);
 
-		private Quarry OwnQuarry => VillageSystem.Village?.Quarries.Find(q => !q.Exhausted && q.Digger == VillagerId);
+		private Quarry OwnQuarry => VillageSystem.Village is VillageState village && village.Find(VillagerId) is VillagerRecord record ? village.QuarriesOf(record).FirstOrDefault() : null;
 
-		public override string DescribeActivity() => Activity == Activity.Working && OwnQuarry is { HardRock: > 0 }
+		/// <summary>Their place among the quarriers of the same lodge, counting from 0.</summary>
+		private int Place => VillageSystem.Village is VillageState village && village.Find(VillagerId) is VillagerRecord record
+			? village.Villagers.Count(v => v.Profession == Profession.Quarrier && v.Alive && v.Home == record.Home && v.Id < record.Id) : 0;
+
+		protected override int StepsAbove => Place;
+
+		public override string DescribeActivity() => Activity == Activity.Working && !IsDigging && OwnQuarry is { HardRock: > 0 }
 			? VillageSystem.Text("Activities.NeedsPickaxe", Outfitting.Need(VillageSystem.Village, Outfit.Pickaxe)) : base.DescribeActivity();
 
 		protected override bool IsGatherer => true;
 
 		// It is a long way down a deep shaft, so they do not dawdle.
-		protected override float CourseSpeed => VillageSystem.Village?.Quarries.Exists(q => q.Digger == VillagerId && q.Depth > Quarry.DeepFrom) == true ? 4.5f : base.CourseSpeed;
+		protected override float CourseSpeed => OwnQuarry is { Depth: > Quarry.DeepFrom } ? 4.5f : base.CourseSpeed;
 
 		// Dressed for lava, and for what lives in it.
 		public override void SetDefaults()
@@ -248,26 +258,38 @@ namespace HearthVale.Content.NPCs
 
 		protected override Job FindJob(VillageState village, VillagerRecord record)
 		{
-			Quarry quarry = village.Quarries.Find(q => !q.Exhausted && q.Digger == record.Id);
-			if (quarry == null) {
-				quarry = Quarry.TryFind(village, VillageSystem.HomeOf(record).Area.Center.X, record.Id);
-				if (quarry != null)
-					village.Quarries.Add(quarry);
+			// Everyone from the lodge works on the same one. Any others wait until that is finished.
+			foreach (Quarry open in village.QuarriesOf(record)) {
+				if (FindJobIn(village, open) is Job job)
+					return job;
 			}
-			Point? next = quarry?.NextBlock(village);
-			if (next is Point block && !Outfitting.IsStopped(village, quarry, block))
+			if (village.QuarriesOf(record).Count == 0 && Quarry.TryFind(village, VillageSystem.HomeOf(record).Area.Center.X, record.Id) is Quarry quarry) {
+				village.Quarries.Add(quarry);
+				if (FindJobIn(village, quarry) is Job job)
+					return job;
+			}
+
+			// Nowhere to dig, or nothing to dig it with: dress loose stone at the lodge instead.
+			return new Job { Place = Middle(VillageSystem.HomeOf(record).Area), Ticks = StoneTicks * 2, Says = "Dressing", Strike = () => { }, Finish = () => Carry(Good.Stone, 1) };
+		}
+
+		private Job FindJobIn(VillageState village, Quarry quarry)
+		{
+			quarry.Claims.Remove(VillagerId);
+			Point? next = quarry.NextBlock(village, VillagerId);
+			if (next is Point block && !Outfitting.IsStopped(village, quarry, block)) {
+				quarry.Claims[VillagerId] = block;
 				return Dig(village, quarry, block);
-			if (next == null && quarry is { Arrived: true } && village.Causeway is Causeway causeway && causeway.Covers(quarry.FootColumn)) {
+			}
+			if (next == null && quarry.Arrived && village.Causeway is Causeway causeway && causeway.Covers(quarry.FootColumn)) {
 				if (!village.CausewayOpened && causeway.IsWalkable(village)) {
 					village.CausewayOpened = true;
 					VillageSystem.Announce("Village.CausewayDone");
 				}
-				if (causeway.NextColumn(village) is int column)
+				if (causeway.NextColumn(village, leftFirst: Place % 2 == 1) is int column)
 					return LayFloor(village, quarry, causeway, column);
 			}
-
-			// Nowhere to dig, or nothing to dig it with: dress loose stone at the lodge instead.
-			return new Job { Place = Middle(VillageSystem.HomeOf(record).Area), Ticks = StoneTicks * 2, Strike = () => { }, Finish = () => Carry(Good.Stone, 1) };
+			return null;
 		}
 
 		/// <summary>Carries the causeway one column further, standing on the part already laid.</summary>
@@ -276,6 +298,7 @@ namespace HearthVale.Content.NPCs
 			Column = column == causeway.Start ? column : column - Math.Sign(column - causeway.Start),
 			Target = new Point(column, causeway.RowAt(column)),
 			Ticks = FloorTicks,
+			IsMoot = () => !causeway.Work(village, column, apply: false),
 			Strike = () => { },
 			Finish = () => {
 				causeway.Work(village, column, apply: true);
@@ -286,18 +309,21 @@ namespace HearthVale.Content.NPCs
 		private Job Dig(VillageState village, Quarry quarry, Point block)
 		{
 			int type = Main.tile[block.X, block.Y].TileType;
-			int ore = Ores.ItemFor(type);
-			bool isSoil = ore == 0 && !IsStone(type);
+			bool isSoft = Ores.ItemFor(type) == 0 && !IsStone(type);
 			return new Job {
 				Quarry = quarry,
 				Target = block,
-				Ticks = quarry.Depth > Quarry.DeepFrom ? DeepTicks : isSoil ? SoilTicks : StoneTicks,
+				IsMoot = () => !Main.tile[block.X, block.Y].HasTile,
+				Ticks = quarry.Depth > Quarry.DeepFrom ? DeepTicks : isSoft ? SoilTicks : StoneTicks,
 				Strike = () => WorldGen.KillTile(block.X, block.Y, fail: true),
 				Finish = () => {
 					Tile tile = Main.tile[block.X, block.Y];
-					if (!tile.HasTile || tile.TileType != type || village.IsPlayerPlaced(block.X, block.Y))
+					// Working at it may have knocked off the grass, or something may have fallen into its place.
+					if (!tile.HasTile || village.IsPlayerPlaced(block.X, block.Y) || village.IsSupport(block.X, block.Y) || !Outfitting.CanMine(village, tile.TileType))
 						return;
-					Construction.Dig(village, block.X, block.Y);
+					int ore = Ores.ItemFor(tile.TileType);
+					bool isSoil = ore == 0 && !IsStone(tile.TileType);
+					Construction.Dig(village, block.X, block.Y, salvage: false);
 					quarry.Cover(block);
 					if (ore != 0 && Storehouse.Find(village) != null) {
 						Carry(ore, 1);
@@ -335,7 +361,7 @@ namespace HearthVale.Content.NPCs
 					player.AddBuff(BuffID.Regeneration, 300);
 			}
 			foreach (NPC npc in Main.ActiveNPCs) {
-				if (npc.ModNPC is Villager)
+				if (npc.ModNPC is Villager && npc.Distance(NPC.Center) < BlessingRange * 16)
 					npc.life = Math.Min(npc.life + 2, npc.lifeMax);
 			}
 		}
@@ -348,24 +374,26 @@ namespace HearthVale.Content.NPCs
 
 		protected override Weapon Melee => Gear == 0 ? new(ModContent.ItemType<ArmingSword>(), 26, 35) : new(Outfitting.Sword(Gear), new[] { 26, 30, 36, 44, 56 }[Gear], 32);
 		protected override Weapon? Bow => new(Outfitting.Bow(Gear), new[] { 16, 21, 27, 34, 45 }[Gear], 50 - Gear * 3);
-		protected override int Sight => 35;
+		protected override int Sight => VillageSystem.Village?.Knows("Beacons") == true ? 50 : 35;
 		protected override bool KeepsWatch => true;
+		protected override bool Defends => true;
 		protected override int RestTime => 120;
 
 		protected override bool Collects(Item item) => item.type is ItemID.WoodenArrow or ItemID.Lens;
 
+		protected override void DoJob(VillageState village) => SetDefense(25 + Gear * 4);
+
 		// Leaves their post for a boss on village land, but goes no further than that.
 		protected override bool HasPlans(VillageState village)
 		{
-			NPC.defense = 25 + Gear * 4;
 			bool isNeeded = village.Standing >= 0 && IsBossAbout();
-			if (IsFollowing && !(isNeeded && IsOnVillageLand(village, Main.player[Leader]))) {
+			if (IsFollowing && !(isNeeded && village.IsOnLand(Main.player[Leader]))) {
 				Dismiss(village);
 				return false;
 			}
 			if (!IsFollowing && isNeeded) {
 				foreach (Player player in Main.ActivePlayers) {
-					if (!player.dead && IsOnVillageLand(village, player)) {
+					if (!player.dead && village.IsOnLand(player)) {
 						Join(player.whoAmI);
 						break;
 					}
@@ -380,7 +408,8 @@ namespace HearthVale.Content.NPCs
 			int x = Main.rand.Next(village.Buildings.Where(b => b.Complete).ToList()).Area.Center.X + Main.rand.Next(-20, 21);
 			(int left, int right) = Roads.Reach(village);
 			x = Math.Clamp(x, left, right);
-			return new Job { Place = new Rectangle(x - 1, village.Hall.GroundY - 60, 3, 120), Ticks = 700 };
+			int top = village.Buildings.Min(b => b.Area.Top) - 60, bottom = village.Buildings.Max(b => b.GroundY) + 60;
+			return new Job { Place = new Rectangle(x - 1, top, 3, bottom - top), Ticks = 700 };
 		}
 
 		public override void SetDefaults()

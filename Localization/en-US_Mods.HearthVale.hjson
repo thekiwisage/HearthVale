@@ -11,6 +11,14 @@ NPCs: {
 	Guard.DisplayName: Guard
 	Priest.DisplayName: Priest
 	Adventurer.DisplayName: Adventurer
+	Scholar.DisplayName: Scholar
+	GoblinRaider.DisplayName: Goblin Raider
+	GoblinLooter.DisplayName: Goblin Looter
+	GoblinBruiser.DisplayName: Goblin Bruiser
+	GoblinBowman.DisplayName: Goblin Bowman
+	Bandit.DisplayName: Bandit
+	BanditSwordsman.DisplayName: Bandit Swordsman
+	BanditCrossbowman.DisplayName: Bandit Crossbowman
 }
 
 Items: {
@@ -61,6 +69,8 @@ Buildings: {
 	Watchtower: Watchtower
 	Chapel: Chapel
 	Guildhall: Guildhall
+	University: University
+	Guesthouse: guest house
 	Cottage2: larger Cottage
 	Storehouse2: larger Storehouse
 	Lodge2: larger Quarry Lodge
@@ -92,15 +102,156 @@ Buttons: {
 	Accept: Accept
 	HandIn: Hand in
 	Sell: Sell materials
+	Finds: Buy finds
+	Plan: Adventure
 	Join: Come with me
 	Dismiss: Head home
 	Challenge: Challenge a boss
+	Research: Research
+	NextTopic: Something else
+	Study: Study this
+}
+
+Raids: {
+	Goblins: goblins
+	Bandits: bandits
+	Left: left
+	Right: right
+	Warning: The watchtower has spotted {0} {1} gathering to the {2} of the village. They will attack tonight!
+	LateWarning: Tracks to the {2} of the village: about {0} {1}. They will attack tonight! A watchtower would have warned us sooner.
+	Begin: The {0} are attacking Hearthvale from the {1}!
+	Won: The raid is beaten, and Hearthvale is unharmed!
+	WonWithDamage: The raid is beaten! They broke {0} things, and the mason will see to it in the morning.
+	Lost: The raiders got away. They broke {0} things and carried off {1} goods. The mason will start repairs in the morning.
+	Thanks: The reeve sends you {0} deniers for defending the village.
+	Repaired: Hearthvale has mended the damage from the raid.
+}
+
+Wellbeing: {
+	Line: Skill: {0} ({1} of {2}). Mood: {3}.
+	Improved: "{0} has become {1} {2}."
+
+	Levels: {
+		1: a novice
+		2: a capable
+		3: a skilled
+		4: an expert
+		5: a master
+	}
+
+	Moods: {
+		Happy: happy
+		Content: content
+		Uneasy: uneasy
+		Miserable: miserable
+	}
+
+	Reasons: {
+		Hungry: We have nothing left to eat.
+		NoBed: I have no bed of my own.
+		Robbed: I have not felt safe since the raid.
+		Grief: We buried a friend not long ago.
+		Damage: Half the village is still in pieces.
+		Unguarded: Nobody is guarding us.
+	}
+}
+
+Research: {
+	Begun: The scholar has begun to study {0}.
+	Finished: The university has worked out {0}! {1}
+	Studying: I am studying {0}. It should take about {1} more days.
+	Free: My desk is clear. What should the village learn next?
+	AllKnown: There is nothing more to learn in this age.
+	Topic:
+		'''
+		{0}: {1}
+
+		It would take {2} days, {3} wood, {4} stone and {5} food.
+		'''
+	WillStudy: "{0} it is. I will need more candles."
+	CannotAfford: The village cannot spare what {0} takes: {1} wood, {2} stone and {3} food.
+
+	Masonry: {
+		Name: Masonry
+		Effect: The mason builds a quarter faster.
+	}
+
+	CropRotation: {
+		Name: Crop Rotation
+		Effect: Farmers bring in half as much again.
+	}
+
+	Tools: {
+		Name: Better Tools
+		Effect: Woodcutters, quarriers and farmers work a fifth faster.
+	}
+
+	Beacons: {
+		Name: Beacons
+		Effect: Guards see much further.
+	}
+
+	Fortification: {
+		Name: Fortification
+		Effect: Raiders do half as much damage to buildings.
+	}
+
+	Drill: {
+		Name: Drill
+		Effect: Every villager hits a fifth harder.
+	}
+
+	Medicine: {
+		Name: Medicine
+		Effect: Villagers heal four times as fast.
+	}
+
+	Ledger: {
+		Name: Bookkeeping
+		Effect: Traders charge a tenth less, and the reeve pays more for materials.
+	}
+
+	Steelwork: {
+		Name: Steelwork
+		Effect: Every villager hits harder still.
+	}
+
+	GreatWorks: {
+		Name: Great Works
+		Effect: The mason builds half as fast again.
+	}
+}
+
+Ages: {
+	Now: This is our {0}.
+	Saving: For the {0} we have {1}/{2} wood and {3}/{4} stone.
+	Ready: Hearthvale can move on to the {0} once it has {1} wood and {2} stone.
+	Begun: Hearthvale has entered the {0}! The mason will rework every building, and there are new clothes for everyone.
+	Reworked: Every building in Hearthvale has been reworked for the {0}.
+	0.Name: Timber Age
+
+	1: {
+		Name: Stone Age
+		Needs: King Slime and the Eye of Cthulhu stand between us and the {0}.
+	}
+
+	2: {
+		Name: Castle Age
+		Needs: Skeletron stands between us and the {0}.
+	}
+
+	3: {
+		Name: Imperial Age
+		Needs: The Wall of Flesh stands between us and the {0}.
+	}
 }
 
 Village: {
 	Started: Hearthvale has broken ground on a new {0}.
 	Finished: The {0} is finished. {1} the {2} has moved in.
 	FinishedEmpty: The {0} is finished.
+	GuestHoused: Hearthvale has given {0} a room in a guest house.
+	GuestArrived: "{0} has arrived, and is staying in a Hearthvale guest house!"
 	Enlarging: Hearthvale is adding a second storey to the {0}.
 	Excavating: Hearthvale is digging a cellar beneath the {0}.
 	Returned: "{0} is back from the caves with {1}"
@@ -111,12 +262,15 @@ Village: {
 	ForgedGuards: The village has forged better arms for its guards, down to the last {0}.
 	ForgedAdventurers: The village has forged better arms for its adventurers, down to the last {0}. They will go deeper now.
 	NeedsPickaxe: The quarry has struck {0}, too hard for the {1}. To go on, the quarriers need this: {2}.
+	BringOre: The quarriers cannot get at that ore themselves. If you leave some in the storehouse, they will use it.
 	HardRock: hard rock
 	Need: "{0} ({1} of {2} {3})"
 	SmithNeeds: Next on the anvil: {0}. The adventurers will look for what the quarry does not turn up.
 	Rally: "{0} is coming to fight beside you!"
 	Joined: Lead on. I will keep up.
 	Dismissed: Until next time, then. I will see myself home.
+	Planning: What do you have in mind?
+	NoFinds: Nothing to spare at the moment. Ask me again after the next trip.
 	WillNotJoin: I only fight beside friends of Hearthvale. Help the reeve first, and then ask me again.
 	BlockedBuild: One of your blocks is in the way of the {0}: {1}. We will leave it alone, so please move it if you can.
 	BlockedRoad: One of your blocks is cutting off the road to the {0}: {1}. We will leave it alone, so please move it if you can.
@@ -149,10 +303,13 @@ Village: {
 	NotReadyCauseway: We mean to face {0} next, but not over open lava. Give the quarriers time to reach the underworld and lay a floor there.
 	HornGiven: Take this horn. Sound it when the time is right, and we will come to you wherever you are.
 	HornUnheard: Nobody answers.
+	StorehouseFull: The storehouse is full. The villagers are leaving what does not fit on the floor.
+	NoLand: The Normans found nowhere to settle in this world. Hearthvale needs open, fairly level ground near the spawn point.
 	Theft: The villagers saw you take what was not yours from their stores.
 	Replacement: "{0} has come to Hearthvale as the new {1}."
 	Death: "{0} the {1} has died."
 	RankChanged: Hearthvale now regards you as: {0}.
+	NotForRent: This house belongs to the villagers.
 	Vandalism: The villagers saw you damage their property.
 	ErrandReady: "{0}: done. Return to the reeve."
 	ErrandExpired: "{0}: you ran out of time."
@@ -165,6 +322,7 @@ Village: {
 	Needs: We would buy up to {0} wood, {1} stone and {2} food. Cooked meals count for five. Favorited items stay in your pack.
 	WellStocked: Our stores are full for now.
 	Sold: Received {0} wood, {1} stone and {2} food. Here is {3} deniers for your trouble.
+	SoldLittle: Received {0} wood, {1} stone and {2} food. That is not worth a denier yet, but I will remember it.
 	QuestAccepted: Good. Come back when it is done.
 	OutlawQuests: I have no work for an outlaw. Sell us materials we need, and folk may begin to forgive.
 	OutlawTrade: Your money is no good here. Make things right with the reeve first.
@@ -236,7 +394,7 @@ Bosses: {
 
 	Golem: {
 		Name: Golem
-		When: Face it inside the jungle temple.
+		When: Face it beside the altar in the jungle temple.
 	}
 }
 
@@ -344,10 +502,35 @@ Quests: {
 	}
 }
 
+Hospitality: {
+	Any1: The Normans gave me this room and asked for nothing. I keep waiting for the bill.
+	Any2: Someone from the village left bread by my door this morning. I could get used to this.
+	Any3: Say what you like about Normans, they know how to build a roof that does not leak.
+	Any4: I mentioned a draught once. The mason was here with a hammer before I had finished the sentence.
+	Any5: They asked who I would rather not live beside. Nobody has ever asked me that before.
+	Any6: It is quieter here than I expected, apart from the hammering. There is always hammering.
+	Any7: The reeve calls me "our guest". I have been called worse by people charging rent.
+	Any8: I sleep better knowing there is a guard outside with a bow.
+	Any9: If you see the villagers, thank them for me. They only wave when I try.
+	Any10: Hearthvale has been good to me. I hope you are being good to Hearthvale.
+	Guide: I have read a great deal about Normans. None of it mentioned how generous they are.
+	Merchant: Free lodging! I looked for the catch in the small print, and there was no small print.
+	Nurse: The villagers bring me soup. I bring them bandages. It is a good arrangement.
+	Demolitionist: They gave me a room even after I told them what I do for a living. Brave folk, these Normans!
+	Dryad: The Normans plant a tree for each one they fell. I have known kingdoms with worse manners.
+	ArmsDealer: Good solid walls, and a watchtower too. These Normans take security seriously. I respect that.
+	Painter: They let me choose the colour of my own walls. I chose timber. It seemed polite.
+	Angler: The Normans gave me my own room! They said I have to make my bed, though. I have not decided yet.
+	Clothier: Such kind hosts. I have offered to mend their tunics, and there are a great many tunics.
+	GoblinTinkerer: My own people left me tied up in a cave. The Normans gave me a door that locks from the inside.
+}
+
 Activities: {
 	Idle: (Nothing needs doing just now.)
 	Resting: (I am taking a break.)
 	Climbing: (I am off to a floating island. Do not look down.)
+	Planting: (I am planting a tree, so there will always be timber.)
+	Dressing: (I am dressing stone at the lodge.)
 	NeedsPickaxe: (The rock is too hard for this pickaxe, so I am dressing stone. I need this: {0}.)
 	Seeking: (I am exploring, and looking for {0}.)
 	Collecting: (I saw something useful on the ground. I am going to pick it up.)
@@ -371,6 +554,7 @@ Activities: {
 		Guard: (I am walking my rounds.)
 		Priest: (I am on my way to the chapel.)
 		Adventurer: (I am going to pack for the next trip.)
+		Scholar: (I am on my way to my desk.)
 	}
 
 	Working: {
@@ -384,6 +568,7 @@ Activities: {
 		Guard: (I am working. Keeping a lookout.)
 		Priest: (I am working. Tending to the chapel.)
 		Adventurer: (I am working. Coiling rope for the next trip.)
+		Scholar: (I am working. Please do not move that pile.)
 	}
 }
 
@@ -446,5 +631,62 @@ Dialogue: {
 		0: Always tie off the rope before you look down. Never after.
 		1: If you find a torch down there, it may be one of mine. Leave it lit.
 		2: Bring me better steel and I will bring you better stories.
+	}
+
+	Scholar: {
+		0: Somebody wrote all this down once. I am mostly finding out where they put it.
+		1: The Dungeon has a library. I have asked for volunteers. There were none.
+		2: Every question answered makes two more. It is excellent for business.
+	}
+}
+
+Talk: {
+	Hello: Good to hear from you, {0}. Ask where I am or what the smith needs, or tell me to come with you.
+	Where: I am {0}. {1}
+	Beside: right beside you
+	Left: about {0} tiles to your left
+	Right: about {0} tiles to your right
+	Above: "{0} tiles above you"
+	Below: "{0} tiles below you"
+	And: " and "
+	Need: We could use this. {0}
+	NoNeed: Nothing for now, but thank you for asking.
+	NotFollowing: I am not following you, friend.
+	NoWay: I can't find a way to you from here.
+	NotHere: Not here. {0}
+
+	Nod: {
+		0: yep
+		1: cool
+		2: ":)"
+		3: alright
+	}
+
+	Thanked: {
+		0: no problem
+		1: anytime
+		2: np
+		3: sure thing
+	}
+}
+
+Configs: {
+	TalkConfig: {
+		DisplayName: Talking with adventurers
+
+		AnswerInChat: {
+			Label: Adventurers answer in chat
+			Tooltip: An adventurer replies to what you type in chat, wherever they are
+		}
+
+		UseLanguageModel: {
+			Label: Use a language model on this computer
+			Tooltip: Uses the model in the folder below to write replies. Without one, adventurers only understand simple questions
+		}
+
+		ModelFolder: {
+			Label: Model folder
+			Tooltip: Where llama-server and a .gguf model are. Leave empty to use the Hearthvale folder in your user folder
+		}
 	}
 }

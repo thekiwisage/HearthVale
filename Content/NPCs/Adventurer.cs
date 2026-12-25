@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using HearthVale.Common.Quests;
+using HearthVale.Common.Talk;
 using HearthVale.Common.Villages;
 using HearthVale.Content.Items;
 using Microsoft.Xna.Framework;
@@ -28,6 +29,7 @@ namespace HearthVale.Content.NPCs
 		private const int LongestTrip = 60 * 60 * 12;
 		private const int TorchSpacing = 14;
 		private const int RopeFrom = 4;
+		private const int LongDrop = 12;
 		private const int RopeClearance = 4;
 		private const int MostRemembered = 12;
 		private const int ProspectingDepth = 80;
@@ -56,14 +58,27 @@ namespace HearthVale.Content.NPCs
 		private const int LeastRope = 30;
 		private bool isClimbing;
 		private int ropeLeft;
+		// How much of the rope the player had stored, and where on the way the climb begins.
+		private int ropeGiven;
+		private int climbFrom;
+
+		// The last search for an island that found none: how much rope there was, and on which day.
+		private (int Rope, int Day)? noIsland;
+		// The last day there was no way down to the underworld.
+		private int noUnderworld = -1;
 
 		private const int OpenTime = 60;
 		private int opening;
+		private const int LookInterval = 4;
+		// Leaves room for whatever they set out to get.
+		private const int PotsUntil = 50;
 
 		/// <summary>True if this trip, or the last one, turned up a chest.</summary>
 		public bool LootedChest { get; private set; }
 
 		private bool isRallied;
+		// Told to go home during a fight, so they stay out of the rest of it.
+		private bool isSentHome;
 
 		private static int Gear => VillageSystem.Village?.Gear ?? 0;
 
@@ -82,7 +97,7 @@ namespace HearthVale.Content.NPCs
 			return weapon with { Delay = (int)(weapon.Delay * (1 - perks.Haste)) };
 		}
 		protected override int Sight => IsFollowing ? 50 : 28;
-		protected override float CourseSpeed => 2.6f * (1 + perks.Speed);
+		protected override float CourseSpeed => (IsFollowing ? 5.5f : 2.6f) * (1 + perks.Speed);
 		protected override float WalkSpeed => base.WalkSpeed * (1 + perks.Speed);
 		protected override bool IsAway => trip != Trip.None || IsFollowing;
 		protected override int RestTime => 1200;
@@ -119,30 +134,49 @@ namespace HearthVale.Content.NPCs
 			var feet = new Point((int)(NPC.Center.X / 16), (int)((NPC.Bottom.Y - 1) / 16));
 			wanted = Outfitting.Wanted(village);
 			foundWanted = LootedChest = false;
-			opening = ropeLeft = 0;
+			opening = ropeLeft = ropeGiven = 0;
 			// A floating island comes before anything else, once there is rope enough to reach it.
 			// Rope the player has stored is taken as meant for this.
+			Storehouse.Update(village);
 			int rope = Storehouse.CountAll(village, ItemID.Rope);
-			isClimbing = rope >= LeastRope && CavePaths.FindIsland(village, feet, rope, out ropeLeft) is List<Point> climb && (route = climb) != null;
+			bool mayClimb = rope >= LeastRope && !Storehouse.IsInUse(village) && !(noIsland is var (least, day) && rope <= least && village.Day == day);
+			isClimbing = mayClimb && CavePaths.FindIsland(village, feet, rope, out ropeLeft, out climbFrom) is List<Point> climb && (route = climb) != null;
+			if (mayClimb && !isClimbing) {
+				noIsland = (rope, village.Day);
+				// One long search is enough for now. The next place to look comes up shortly.
+				retryDelay = 0;
+				return;
+			}
 			if (isClimbing) {
-				Storehouse.SpendAny(village, ItemID.Rope, ropeLeft);
+				ropeLeft = Storehouse.SpendAny(village, ItemID.Rope, ropeLeft, out ropeGiven);
 				VillageSystem.Announce("Village.IslandTrip", NPC.GivenName);
 				Depart(village);
 				return;
 			}
 			int depth = DepthLimits[village.Gear] + (wanted.Count > 0 ? ProspectingDepth : 0);
-			route = wanted.FirstOrDefault() == ItemID.Hellstone ? CavePaths.Find(village, feet, Main.maxTilesY, mayDig: false, wanted, toUnderworld: true) : null;
-			route ??= CavePaths.Find(village, feet, depth, mayDig: false, wanted);
-			if (route == null && village.Explored.Count > 0) {
-				// Everything within reach has been seen, so go back to the oldest places.
-				village.Explored.RemoveRange(0, (village.Explored.Count + 1) / 2);
+			if (wanted.FirstOrDefault() == ItemID.Hellstone && noUnderworld != village.Day) {
+				route = CavePaths.Find(village, feet, Main.maxTilesY, mayDig: false, wanted, toUnderworld: true);
+				if (route == null) {
+					noUnderworld = village.Day;
+					retryDelay = 0;
+					return;
+				}
+			}
+			else {
 				route = CavePaths.Find(village, feet, depth, mayDig: false, wanted);
 			}
+			if (route == null && village.Explored.Count > 0) {
+				// Everything within reach has been seen, so go back to the oldest places next time.
+				village.Explored.RemoveRange(0, (village.Explored.Count + 1) / 2);
+				retryDelay = 0;
+				return;
+			}
 			// Sink a well only when there is no other way down.
-			if (route == null && village.Explored.Count == 0)
-				route = CavePaths.Find(village, feet, depth, mayDig: true);
+			route ??= CavePaths.Find(village, feet, depth, mayDig: true);
 			if (route != null)
 				Depart(village);
+			else
+				retryDelay = RetryDelay * 3;
 		}
 
 		private void Depart(VillageState village)
@@ -157,38 +191,58 @@ namespace HearthVale.Content.NPCs
 		}
 
 #if DEBUG
-		public void SetOutForTest(VillageState village)
+		public void SetOutForTest(VillageState village, List<Point> way = null)
 		{
 			LeaveCourse();
 			StopWork();
-			SetOut(village);
+			if (way == null) {
+				SetOut(village);
+				return;
+			}
+			LootedChest = isClimbing = false;
+			opening = ropeLeft = ropeGiven = 0;
+			route = way;
+			Depart(village);
 		}
 #endif
 
 		private static Vector2 Feet(Point p) => new(p.X * 16 + 8, (p.Y + 1) * 16);
 
-		protected override void DoJob(VillageState village) => retryDelay--;
-
-		protected override bool HasPlans(VillageState village)
+		protected override void DoJob(VillageState village)
 		{
+			retryDelay--;
 			perks = Finds.Total(Record?.Worn ?? new());
-			NPC.defense = BaseDefense + village.Gear * 4 + perks.Defense;
+			SetDefense(BaseDefense + village.Gear * 4 + perks.Defense);
 			NPC.knockBackResist = perks.Sturdy ? 0 : 0.2f;
 			if (perks.Healing > 0 && Main.GameUpdateCount % 60 == 0)
 				NPC.life = Math.Min(NPC.life + perks.Healing * 2, NPC.lifeMax);
+		}
+
+		protected override bool Defends => true;
+
+		protected override bool HasPlans(VillageState village)
+		{
 			Rally(village);
-			if (IsFollowing)
-				return GoWithLeader(village);
+			if (IsFollowing) {
+				bool isWith = GoWithLeader(village);
+				if (IsFollowing && IsOnCourse && route != null && !IsUsingMirror)
+					MarkTheWay(village);
+				return isWith;
+			}
 			if (trip == Trip.None)
 				return false;
 
+			IsHalted = false;
 			bool hurt = NPC.life < NPC.lifeMax * RetreatBelow;
 			tripTicks++;
 			switch (trip) {
 				case Trip.Out:
 					Activity = Activity.Exploring;
+					if (!hurt && LootOnTheWay(village, PotsUntil))
+						break;
 					MarkTheWay(village);
 					if (hurt || IsFull) {
+						ForgetIsland(village);
 						TurnBack(CourseStep);
 					}
 					else if (!IsOnCourse) {
@@ -208,6 +262,8 @@ namespace HearthVale.Content.NPCs
 
 				case Trip.Back:
 					Activity = Activity.Returning;
+					if (IsOnCourse && !hurt && tripTicks <= LongestTrip && LootOnTheWay(village, int.MaxValue))
+						break;
 					if (!IsOnCourse || tripTicks > LongestTrip)
 						ComeHome(village);
 					break;
@@ -221,24 +277,13 @@ namespace HearthVale.Content.NPCs
 			Point here = route[^1];
 			if (IsFull)
 				return false;
-			if (Treasure.All(village).Find(c => CavePaths.IsBeside(here, c)) is Chest chest) {
-				NPC.direction = chest.x * 16 + 16 > NPC.Center.X ? 1 : -1;
-				if (++opening == 1)
-					SoundEngine.PlaySound(SoundID.MenuOpen, NPC.Center);
-				if (opening < OpenTime)
-					return true;
-				opening = 0;
-				List<(int Type, int Stack)> loot = Treasure.Take(village, chest);
-				foreach ((int type, int stack) in loot)
-					Take(type, stack);
-				LootedChest |= loot.Count > 0;
-				return loot.Count > 0;
-			}
+			if (Treasure.Near(village, here) is Chest chest)
+				return Open(village, chest);
 			if (CavePaths.OresNear(village, here).OrderBy(o => wanted.Contains(Ores.ItemFor(Main.tile[o.X, o.Y].TileType)) ? 0 : 1).ThenBy(o => Math.Abs(o.X - here.X) + Math.Abs(o.Y - here.Y)).Cast<Point?>().FirstOrDefault() is Point ore) {
 				ShowWork();
 				if (tripTicks % MineTime == 0) {
 					int item = Ores.ItemFor(Main.tile[ore.X, ore.Y].TileType);
-					Construction.Dig(village, ore.X, ore.Y);
+					Construction.Dig(village, ore.X, ore.Y, salvage: false);
 					// A block that will not come loose is not worth the wait.
 					if (Main.tile[ore.X, ore.Y].HasTile)
 						return false;
@@ -263,6 +308,42 @@ namespace HearthVale.Content.NPCs
 			return true;
 		}
 
+		/// <summary>Works at a chest until it is empty and broken. Returns false if it would not budge.</summary>
+		private bool Open(VillageState village, Chest chest)
+		{
+			NPC.direction = chest.x * 16 + 16 > NPC.Center.X ? 1 : -1;
+			if (++opening == 1)
+				SoundEngine.PlaySound(SoundID.MenuOpen, NPC.Center);
+			if (opening < OpenTime)
+				return true;
+			opening = 0;
+			List<(int Type, int Stack)> loot = Treasure.Take(village, chest);
+			foreach ((int type, int stack) in loot)
+				Take(type, stack);
+			LootedChest |= loot.Count > 0;
+			return loot.Count > 0;
+		}
+
+		/// <summary>Stops for any chest they pass, and breaks pots and traps without breaking stride. Returns true while busy with a chest.</summary>
+		private bool LootOnTheWay(VillageState village, int potsUntil)
+		{
+			if (IsFull || opening == 0 && tripTicks % LookInterval != 0)
+				return false;
+			var feet = new Point((int)(NPC.Center.X / 16), (int)((NPC.Bottom.Y - 1) / 16));
+			if (Treasure.Beside(village, feet) is Chest chest) {
+				IsHalted = true;
+				Open(village, chest);
+				return true;
+			}
+			opening = 0;
+			if ((Treasure.BreakTrap(village, feet) ?? (Burden < potsUntil ? Treasure.SmashPot(village, feet) : null)) is List<(int Type, int Stack)> loot) {
+				ShowWork();
+				foreach ((int type, int stack) in loot)
+					Take(type, stack);
+			}
+			return false;
+		}
+
 		/// <summary>Someone who knows what to look for finds a little of it in most places, even where none shows.</summary>
 		private void Prospect(Point here)
 		{
@@ -278,29 +359,74 @@ namespace HearthVale.Content.NPCs
 			: Activity == Activity.Exploring && wanted.Count > 0
 			? VillageSystem.Text("Activities.Seeking", Lang.GetItemNameValue(wanted[0])) : base.DescribeActivity();
 
+		/// <summary>An island they never got to is still worth a visit.</summary>
+		private void ForgetIsland(VillageState village)
+		{
+			if (trip == Trip.Out && isClimbing && !LootedChest)
+				village.Explored.Remove(route[^1]);
+		}
+
 		private void TurnBack(int from)
 		{
 			trip = Trip.Back;
-			Follow(route.Take(Math.Clamp(from, 1, route.Count)).Reverse().Select(Feet).ToList());
+			opening = 0;
+			Follow(CavePaths.Straighten(route.Take(Math.Clamp(from, 1, route.Count)).ToList()).AsEnumerable().Reverse().Select(Feet).ToList());
 		}
 
 		private void ComeHome(VillageState village)
 		{
 			if (IsOnCourse)
-				MoveTo(Middle(village.Hall.Area));
+				UseMirror(Middle(village.Hall.Area));
 			LeaveCourse();
 			trip = Trip.None;
 
-			village.Ore += oreFound;
 			if (CarriedList is { Length: > 0 } finds)
 				VillageSystem.Announce("Village.Returned", NPC.GivenName, finds);
-			ChooseKit(village);
-			// Rope that was not needed after all.
-			if (ropeLeft > 0)
-				Carry(ItemID.Rope, ropeLeft);
-			ropeLeft = 0;
-			isClimbing = false;
+			FinishTrip(village);
 			DropEverythingOff();
+		}
+
+		/// <summary>Settles what a trip brought in, however it ended.</summary>
+		private void FinishTrip(VillageState village)
+		{
+			village.Ore += oreFound;
+			ChooseKit(village);
+			// Rope that was not needed after all goes back to whoever it came from.
+			if (Storehouse.Return(village, ItemID.Rope, ropeLeft, ropeGiven) is int left and > 0)
+				Carry(ItemID.Rope, left);
+			oreFound = ropeLeft = ropeGiven = opening = 0;
+			isClimbing = false;
+		}
+
+		public override Cargo Stow()
+		{
+			Cargo cargo = base.Stow();
+			if (trip != Trip.None) {
+				(cargo.Rope, cargo.PlayersRope, cargo.Ore) = (ropeLeft, ropeGiven, oreFound);
+				cargo.Island = isClimbing && !LootedChest ? route[^1] : null;
+			}
+			return cargo;
+		}
+
+		public override void Resume(VillageState village, Cargo cargo)
+		{
+			village.Ore += cargo.Ore;
+			if (Storehouse.Return(village, ItemID.Rope, cargo.Rope, cargo.PlayersRope) is int left and > 0)
+				Carry(ItemID.Rope, left);
+			// They never got there, so it is still worth a visit.
+			if (cargo.Island is Point island)
+				village.Explored.Remove(island);
+			base.Resume(village, cargo);
+		}
+
+		protected override void DropLoad()
+		{
+			base.DropLoad();
+			if (VillageSystem.Village is VillageState village)
+				ForgetIsland(village);
+			if (trip != Trip.None)
+				PutDown(ItemID.Rope, ropeLeft, NPC.Hitbox);
+			ropeLeft = 0;
 		}
 
 		/// <summary>Keeps whatever is better than what they had. The rest goes to the storehouse with everything else.</summary>
@@ -319,6 +445,7 @@ namespace HearthVale.Content.NPCs
 
 		public override string GetChat()
 		{
+			isPlanning = false;
 			if (Record is not VillagerRecord record)
 				return base.GetChat();
 			var kit = new[] { Melee.Item, Bow.Value.Item }.Concat(record.Worn);
@@ -330,14 +457,15 @@ namespace HearthVale.Content.NPCs
 		{
 			int i = Math.Min(CourseStep, route.Count - 1);
 			Point here = route[i];
-			if (Terrain.IsGround(Main.tile[here.X, here.Y]) && Terrain.IsNatural(Main.tile[here.X, here.Y]) && !village.IsPlayerPlaced(here.X, here.Y))
+			Tile inTheWay = Main.tile[here.X, here.Y];
+			if (Terrain.IsGround(inTheWay) && (Terrain.IsNatural(inTheWay) || Ores.ItemFor(inTheWay.TileType) != 0 && Outfitting.CanMine(village, inTheWay.TileType)) && !village.IsPlayerPlaced(here.X, here.Y) && !village.IsSupport(here.X, here.Y))
 				Construction.Dig(village, here.X, here.Y);
 			// Leave the streets alone. A torch beside a door would keep it from opening.
 			if (village.Buildings.Any(b => here.X >= b.Area.Left - RopeClearance && here.X < b.Area.Right + RopeClearance && here.Y < b.Whole.Bottom))
 				return;
 
 			// Lay a platform wherever the way goes straight over a drop.
-			if (i > 0 && i < route.Count - 1 && route[i - 1].Y == here.Y && (route[i + 1].Y == here.Y || isClimbing) && !CavePaths.HasFloor(here.X, here.Y))
+			if (i > 0 && i < route.Count - 1 && route[i - 1].Y == here.Y && (route[i + 1].Y == here.Y || isClimbing) && !CavePaths.HasFloor(here.X, here.Y) && !CavePaths.IsWell(here.X, here.Y))
 				Construction.PlaceFitting(here.X, here.Y + 1, TileID.Platforms);
 			// A quarry has stairs and torches of its own.
 			if (CavePaths.IsInShaft(village, here))
@@ -348,18 +476,20 @@ namespace HearthVale.Content.NPCs
 				first--;
 			while (last < route.Count - 1 && route[last + 1].X == here.X)
 				last++;
-			if (Math.Abs(route[last].Y - route[first].Y) >= RopeFrom)
-				HangRope(here);
-			else if (i % TorchSpacing == 0 && CavePaths.IsUnderground(here) && !Main.tile[here.X, here.Y].HasTile)
+			// Going about with a player, leave a rope only where nobody could do without.
+			if (Math.Abs(route[last].Y - route[first].Y) >= (IsFollowing ? LongDrop : RopeFrom))
+				HangRope(here, isClimbing && i >= climbFrom);
+			else if (!IsFollowing && i % TorchSpacing == 0 && CavePaths.IsUnderground(here) && !Main.tile[here.X, here.Y].HasTile)
 				Construction.PlaceFitting(here.X, here.Y, TileID.Torches);
 		}
 
-		private void HangRope(Point here)
+		/// <param name="isCounted">True for the rope brought along to reach an island.</param>
+		private void HangRope(Point here, bool isCounted)
 		{
-			if (isClimbing && ropeLeft <= 0 || Main.tile[here.X, here.Y].HasTile && Main.tile[here.X, here.Y].TileType == TileID.Rope)
+			if (isCounted && ropeLeft <= 0 || Main.tile[here.X, here.Y].HasTile && Main.tile[here.X, here.Y].TileType == TileID.Rope)
 				return;
 			Construction.PlaceFitting(here.X, here.Y, TileID.Rope);
-			if (isClimbing && Main.tile[here.X, here.Y].HasTile && Main.tile[here.X, here.Y].TileType == TileID.Rope)
+			if (isCounted && Main.tile[here.X, here.Y].HasTile && Main.tile[here.X, here.Y].TileType == TileID.Rope)
 				ropeLeft--;
 		}
 
@@ -368,11 +498,12 @@ namespace HearthVale.Content.NPCs
 		{
 			bool isChallenge = BossHunt.Current != null;
 			if (!isChallenge && !IsBossAbout()) {
+				isSentHome = false;
 				if (isRallied)
 					Dismiss(village);
 				return;
 			}
-			if (IsFollowing || trip != Trip.None && !isChallenge || village.Standing < 0)
+			if (IsFollowing || isSentHome || trip != Trip.None && !isChallenge || village.Standing < 0)
 				return;
 
 			var hall = new Vector2(village.Hall.Area.Center.X * 16, village.Hall.GroundY * 16);
@@ -388,6 +519,11 @@ namespace HearthVale.Content.NPCs
 
 		protected override void Join(int player)
 		{
+			if (trip != Trip.None && VillageSystem.Village is VillageState village) {
+				if (isClimbing && !LootedChest)
+					village.Explored.Remove(route[^1]);
+				FinishTrip(village);
+			}
 			trip = Trip.None;
 			base.Join(player);
 		}
@@ -398,8 +534,53 @@ namespace HearthVale.Content.NPCs
 			base.Dismiss(village);
 		}
 
+		protected override void SetCourse(List<Point> way) => route = way;
+
+		protected override void SayLost() => Conversation.SayTo(VillagerId, VillageSystem.Text("Talk.NoWay"));
+
+		/// <summary>What they carry and what they fight with, for conversation.</summary>
+		public string Haul => CarriedList ?? "";
+		public string Arms => string.Join(" ", new[] { Melee.Item, Bow.Value.Item }.Concat(Record?.Worn ?? new()).Select(t => $"[i:{t}]"));
+
+		public bool WillGoWith(VillageState village) => Reputation.RankOf(village) >= Rank.Friend || BossHunt.Ready(village).Count > 0;
+
+		/// <summary>Sets off with a player, from wherever they are. Returns why not, or null.</summary>
+		public string GoWith(VillageState village, int player)
+		{
+			if (!WillGoWith(village))
+				return VillageSystem.Text("Village.WillNotJoin");
+			if (!IsFollowing)
+				Join(player);
+			isRallied = isSentHome = false;
+			return null;
+		}
+
+		public void HeadHome(VillageState village)
+		{
+			if (!IsFollowing)
+				return;
+			isSentHome = true;
+			Dismiss(village);
+		}
+
+		// Whether the chat window shows the choices for going somewhere together. Only the local player's uses it.
+		private static bool isPlanning;
+
+		public override void AddShops() => new NPCShop(Type, FindsShop.Name).Register();
+
+		public override void ModifyActiveShop(string shopName, Item[] items)
+		{
+			if (VillageSystem.Village is VillageState village)
+				FindsShop.Fill(village, items);
+		}
+
 		public override void SetChatButtons(ref string button, ref string button2)
 		{
+			if (!isPlanning && !IsFollowing) {
+				button = VillageSystem.Text("Buttons.Finds");
+				button2 = VillageSystem.Text("Buttons.Plan");
+				return;
+			}
 			button = VillageSystem.Text(IsFollowing ? "Buttons.Dismiss" : "Buttons.Join");
 			button2 = VillageSystem.Text("Buttons.Challenge");
 		}
@@ -408,20 +589,28 @@ namespace HearthVale.Content.NPCs
 		{
 			if (VillageSystem.Village is not VillageState village)
 				return;
+			if (!isPlanning && !IsFollowing) {
+				if (!firstButton) {
+					isPlanning = true;
+					Main.npcChatText = VillageSystem.Text("Village.Planning");
+				}
+				else if (Reputation.RankOf(village) == Rank.Outlaw)
+					Main.npcChatText = VillageSystem.Text("Village.OutlawTrade");
+				else if (FindsShop.Stock(village).Count == 0)
+					Main.npcChatText = VillageSystem.Text("Village.NoFinds");
+				else
+					shopName = FindsShop.Name;
+				return;
+			}
 			if (!firstButton) {
 				Main.npcChatText = Challenge(village);
 			}
 			else if (IsFollowing) {
-				Dismiss(village);
+				HeadHome(village);
 				Main.npcChatText = VillageSystem.Text("Village.Dismissed");
 			}
-			else if (Reputation.RankOf(village) < Rank.Friend && BossHunt.Ready(village).Count == 0) {
-				Main.npcChatText = VillageSystem.Text("Village.WillNotJoin");
-			}
 			else {
-				Join(Main.myPlayer);
-				isRallied = false;
-				Main.npcChatText = VillageSystem.Text("Village.Joined");
+				Main.npcChatText = GoWith(village, Main.myPlayer) ?? VillageSystem.Text("Village.Joined");
 			}
 		}
 

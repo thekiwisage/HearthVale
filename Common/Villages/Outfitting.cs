@@ -94,6 +94,8 @@ namespace HearthVale.Common.Villages
 				int drop = TileLoader.GetItemDropFromTypeAndStyle(type);
 				string rock = drop > 0 ? Lang.GetItemNameValue(drop) : VillageSystem.Text("Village.HardRock");
 				VillageSystem.Announce("Village.NeedsPickaxe", rock, Lang.GetItemNameValue(Pickaxe(village)), Need(village, Outfit.Pickaxe));
+				if (TakesGifts(village, Outfit.Pickaxe))
+					VillageSystem.Announce("Village.BringOre");
 			}
 			return true;
 		}
@@ -124,12 +126,28 @@ namespace HearthVale.Common.Villages
 			return next.OrderBy(o => o == Outfit.Pickaxe && isStopped ? -1 : TierOf(village, o)).ToList();
 		}
 
-		private static int Have(VillageState village, int tier) => Metals[tier].Ores.Sum(o => Storehouse.CountOwn(village, o));
+		/// <summary>
+		/// Ore the player has stored is theirs, except hellstone that nobody here can get at: when the digging has stopped for want of it,
+		/// or when there is nowhere left to dig down to it.
+		/// </summary>
+		private static bool TakesGifts(VillageState village, Outfit outfit)
+		{
+			int next = TierOf(village, outfit) + 1;
+			if (next >= Metals.Length || Metals[next].Ore != ItemID.Hellstone || village.Quarries.Any(q => q.Arrived))
+				return false;
+			return outfit == Outfit.Pickaxe && IsPickNeeded(village) || village.Causeway == null && village.Quarries.All(q => q.Exhausted);
+		}
+
+		private static int Have(VillageState village, Outfit outfit)
+		{
+			bool isAny = TakesGifts(village, outfit);
+			return Metals[TierOf(village, outfit) + 1].Ores.Sum(o => isAny ? Storehouse.CountAll(village, o) : Storehouse.CountOwn(village, o));
+		}
 
 		private static bool CanAfford(VillageState village, Outfit outfit)
 		{
 			int tier = TierOf(village, outfit) + 1;
-			return Have(village, tier) >= CostOf(outfit, tier);
+			return Have(village, outfit) >= CostOf(outfit, tier);
 		}
 
 		/// <summary>Call about once a second. Makes one thing at a time, without using up ore that something more pressing is waiting for.</summary>
@@ -137,6 +155,9 @@ namespace HearthVale.Common.Villages
 		{
 			if (Storehouse.Find(village) == null || Storehouse.IsInUse(village))
 				return;
+			// Said once, by an entry that no rock can have.
+			if (Next(village).Any(o => TakesGifts(village, o)) && !IsPickNeeded(village) && complained.Add((-1, 0)))
+				VillageSystem.Announce("Village.BringOre");
 			var reserved = new HashSet<int>();
 			foreach (Outfit outfit in Next(village)) {
 				int tier = TierOf(village, outfit) + 1;
@@ -146,8 +167,9 @@ namespace HearthVale.Common.Villages
 					continue;
 
 				int left = CostOf(outfit, tier);
+				bool isAny = TakesGifts(village, outfit);
 				foreach (int ore in Metals[tier].Ores)
-					left -= Storehouse.Spend(village, ore, left);
+					left -= isAny ? Storehouse.SpendAny(village, ore, left) : Storehouse.Spend(village, ore, left);
 				switch (outfit) {
 					case Outfit.Pickaxe: village.PickTier = tier; break;
 					case Outfit.Guards: village.GuardGear = tier; break;
@@ -174,7 +196,7 @@ namespace HearthVale.Common.Villages
 				return "";
 			Metal metal = Metals[tier];
 			return VillageSystem.Text("Village.Need", Lang.GetItemNameValue(outfit == Outfit.Pickaxe ? metal.PickHere : metal.SwordHere),
-				Math.Min(Have(village, tier), CostOf(outfit, tier)), CostOf(outfit, tier), Lang.GetItemNameValue(metal.OreHere));
+				Math.Min(Have(village, outfit), CostOf(outfit, tier)), CostOf(outfit, tier), Lang.GetItemNameValue(metal.OreHere));
 		}
 
 		/// <summary>The most pressing need, or an empty string if everyone has the best there is.</summary>

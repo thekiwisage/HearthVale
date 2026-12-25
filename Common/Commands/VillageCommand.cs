@@ -20,7 +20,7 @@ namespace HearthVale.Common.Commands
 		{
 			VillageState village = VillageSystem.Village;
 			if (village == null) {
-				caller.Reply("This world has no village. Villages only appear in worlds created with Hearthvale enabled.");
+				caller.Reply(VillageSystem.HasNoLand ? VillageSystem.Text("Village.NoLand") : "This world has no village. Villages only appear in worlds created with Hearthvale enabled.");
 				return;
 			}
 
@@ -43,9 +43,9 @@ namespace HearthVale.Common.Commands
 			if (BossHunt.Ready(village) is { Count: > 0 } ready)
 				caller.Reply($"Prepared to challenge: {string.Join(", ", ready.Select(b => b.Name))}.");
 
-			string next = village.Site is Building site ? $"building the {site.Plan} at x={site.Area.Center.X}"
+			string next = village.Site is Building site ? $"building the {site.Blueprint.Key} at x={site.Area.Center.X}"
 				: village.NextPlan is not Blueprint plan ? "everything is built"
-				: village.NoRoom ? $"no room found for the {plan.Key} yet"
+				: village.IsShortOfRoom ? $"no room found for the {plan.Key} yet"
 				: $"saving {plan.Wood} wood and {plan.Stone} stone for the {plan.Key}";
 			caller.Reply($"Buildings: {string.Join(", ", village.Buildings.Where(b => b.Complete).Select(b => b.Plan))}. Now: {next}.");
 

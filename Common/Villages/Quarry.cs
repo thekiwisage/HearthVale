@@ -43,8 +43,13 @@ namespace HearthVale.Common.Villages
 		/// <summary>The kind of block that has stopped the digging until there is a better pickaxe, or 0. Not saved, as it is found again at once.</summary>
 		public int HardRock;
 
-		/// <summary>Id of the villager who digs here.</summary>
+		/// <summary>Id of the villager who started it. Everyone from the same lodge digs here too.</summary>
 		public int Digger;
+
+		/// <summary>What each villager is digging at, by id, so that they take a block each. Not saved.</summary>
+		public readonly Dictionary<int, Point> Claims = new();
+
+		private bool IsTaken(Point block, int digger) => Claims.Any(c => c.Key != digger && c.Value == block);
 
 		private int RowOf(int step) => Mouth.Y + 1 + step;
 
@@ -54,12 +59,15 @@ namespace HearthVale.Common.Villages
 			return turn < Width ? turn : 2 * (Width - 1) - turn;
 		}
 
+		/// <summary>The flat steps where the stairs turn. The very first step carries straight on from the top, so it is not one.</summary>
+		private static bool IsLanding(int step) => step > 0 && step % (Width - 1) == 0;
+
 		/// <summary>Where the feet go on each step of the stairs. Step -1 is the ground beside them.</summary>
 		private Vector2 Step(int step)
 		{
 			if (step < 0)
 				return new Vector2(Mouth.X * 16 + 8, Mouth.Y * 16);
-			bool landing = step % (Width - 1) == 0;
+			bool landing = IsLanding(step);
 			return new Vector2((Mouth.X + StepColumn(step)) * 16 + 8, RowOf(step) * 16 + (landing ? 0 : 8));
 		}
 
@@ -101,24 +109,43 @@ namespace HearthVale.Common.Villages
 		public bool Undermines(int first, int last) => last >= Mouth.X - 3 && first <= Mouth.X + Width + 2;
 
 		/// <summary>The next block to dig, or null once there is nothing left. Builds the stairs on the way.</summary>
-		public Point? NextBlock(VillageState village)
+		/// <param name="digger">Who is asking. They are given a block that nobody else is at, if there is one.</param>
+		public Point? NextBlock(VillageState village, int digger = -1)
 		{
+			Point? shared = null;
 			// The top first: level it and cover it, so that nobody passing by falls in.
 			for (int x = Mouth.X; x < Mouth.X + Width; x++) {
 				for (int y = Mouth.Y - Headroom; y <= Mouth.Y; y++) {
 					Tile tile = Main.tile[x, y];
-					if (!tile.HasTile || Main.tileCut[tile.TileType] || IsOurs(tile))
+					if (!tile.HasTile || Terrain.IsFlimsy(tile) || IsOurs(tile))
 						continue;
-					if (CanDig(village, x, y))
-						return new Point(x, y);
-					Close(village, x, y);
+					if (CanDig(village, x, y)) {
+						if (!IsTaken(new Point(x, y), digger))
+							return new Point(x, y);
+						shared ??= new Point(x, y);
+						continue;
+					}
+					// Something like a gravestone may be gone tomorrow.
+					if (Depth == 0 || village.IsPlayerPlaced(x, y))
+						Close(village, x, y);
 					return null;
 				}
 				Cover(new Point(x, Mouth.Y));
+				Terrain.ClearEarthWalls(x, Mouth.Y, Headroom);
 			}
 			// Roads stop at the edges of the opening, so close any gap there.
 			foreach (int x in new[] { Mouth.X - 1, Mouth.X + Width })
 				Construction.PlaceFitting(x, Mouth.Y, TileID.Platforms);
+			if (shared != null)
+				return shared;
+
+			// Older versions left the first step flat.
+			Tile first = Main.tile[Mouth.X, RowOf(0)];
+			if (Depth > 0 && first.HasTile && first.TileType == TileID.Platforms && first.Slope != SlopeType.SlopeDownLeft && !village.IsPlayerPlaced(Mouth.X, RowOf(0)))
+				Construction.SetSlope(Mouth.X, RowOf(0), SlopeType.SlopeDownLeft);
+
+			// Put back any step that has gone missing, or nobody could get past it.
+			MendStairs(village);
 
 			while (!Exhausted && !Arrived) {
 				int row = RowOf(Depth);
@@ -132,13 +159,23 @@ namespace HearthVale.Common.Villages
 				}
 				for (int x = Mouth.X; x < Mouth.X + Width; x++) {
 					Tile tile = Main.tile[x, row];
-					if (!tile.HasTile || Main.tileCut[tile.TileType] || IsOurs(tile) || IsWorthLeaving(x, row))
+					if (!tile.HasTile || Terrain.IsFlimsy(tile) || IsOurs(tile) || IsWorthLeaving(village, x, row))
 						continue;
-					if (CanDig(village, x, row))
-						return new Point(x, row);
+					if (tile.TileType == TileID.Boulder && !village.IsPlayerPlaced(x, row)) {
+						RemoveQuietly(x, row);
+						continue;
+					}
+					if (CanDig(village, x, row)) {
+						if (!IsTaken(new Point(x, row), digger))
+							return new Point(x, row);
+						shared ??= new Point(x, row);
+						continue;
+					}
 					Close(village, x, row);
 					return null;
 				}
+				if (shared != null)
+					return shared;
 				FinishRow(row);
 				Depth++;
 			}
@@ -168,31 +205,105 @@ namespace HearthVale.Common.Villages
 				|| row >= Enumerable.Range(Mouth.X, Width).Min(village.Causeway.RowAt);
 		}
 
+		/// <summary>Sees to water and lava that found a way in after a row was dug, or it would cut off the stairs. Call now and then.</summary>
+		public void Tend(VillageState village)
+		{
+			for (int step = 0; step < Depth; step++) {
+				if (!KeepDry(village, RowOf(step)))
+					Obstructions.Report(village, "Quarry", VillageSystem.Text("Village.TheQuarry"), new Rectangle(Mouth.X - 1, RowOf(step), Width + 2, 1));
+			}
+			MendStairs(village);
+		}
+
+		/// <summary>Puts in any step that is missing, whether something took it away or treasure used to stand there.</summary>
+		private void MendStairs(VillageState village)
+		{
+			for (int step = 0; step < Depth; step++) {
+				int x = Mouth.X + StepColumn(step), y = RowOf(step);
+				Tile tile = Main.tile[x, y];
+				if (village.IsPlayerPlaced(x, y) || tile.HasTile && tile.TileType == TileID.Platforms)
+					continue;
+				// A torch may have been hung just where the step should go.
+				if (tile.HasTile && tile.TileType == TileID.Torches)
+					Construction.Dig(village, x, y);
+				else if (Terrain.IsGround(tile) && !IsWorthLeaving(village, x, y) && CanDig(village, x, y) && Outfitting.CanMine(village, tile.TileType))
+					Construction.Dig(village, x, y);
+				if (!tile.HasTile || Terrain.IsFlimsy(tile))
+					LayStep(step);
+			}
+		}
+
+		/// <summary>Looks again at a closed quarry in case whatever was in the way has gone. One closed by the player's blocks waits until they are cleared.</summary>
+		public void Reconsider(VillageState village)
+		{
+			if (!Exhausted)
+				return;
+			for (int x = Mouth.X - 1; x <= Mouth.X + Width; x++) {
+				for (int y = Mouth.Y - Headroom; y <= RowOf(Depth); y++) {
+					if (village.IsPlayerPlaced(x, y))
+						return;
+				}
+			}
+			Exhausted = false;
+		}
+
+		/// <summary>Takes a boulder away without setting it rolling.</summary>
+		private static void RemoveQuietly(int x, int y)
+		{
+			if (Terrain.ObjectAt(x, y) is not Rectangle whole)
+				return;
+			for (int column = whole.Left; column < whole.Right; column++) {
+				for (int row = whole.Top; row < whole.Bottom; row++) {
+					Main.tile[column, row].ClearTile();
+					Construction.Square(column, row);
+					Construction.Sync(column, row);
+				}
+			}
+		}
+
 		/// <summary>Drains a row and bricks up the sides wherever more would flow in. Returns false if that would mean breaking something.</summary>
 		private bool KeepDry(VillageState village, int row)
 		{
+			bool isAllowed = true;
 			for (int x = Mouth.X - 1; x <= Mouth.X + Width; x++) {
 				if (Main.tile[x, row].LiquidAmount == 0)
 					continue;
 				if (Main.tile[x, row].LiquidType == LiquidID.Shimmer)
 					return false;
 				bool isSide = x < Mouth.X || x >= Mouth.X + Width;
-				if (isSide && village.IsPlayerPlaced(x, row))
-					return false;
-				if (isSide && Causeway.IsWet(x, row))
+				if (isSide && village.IsPlayerPlaced(x, row)) {
+					isAllowed = false;
+					continue;
+				}
+				// One drip is no reason to wall up a cave, and the way out to the causeway has to stay open.
+				int beyond = x < Mouth.X ? x - 1 : x + 1;
+				bool isLeak = isSide && Causeway.IsWet(x, row) && (Causeway.IsWet(beyond, row) || Causeway.IsWet(x, row - 1) || Causeway.IsWet(beyond, row - 1));
+				if (isLeak && village.Causeway?.IsHeadroom(x, row) != true && !IsAnyoneAt(x, row))
 					Causeway.Seal(x, row);
 				else
 					Causeway.Drain(x, row);
 			}
-			return true;
+			return isAllowed;
 		}
 
-		/// <summary>Treasure is left for the player, along with what it stands on.</summary>
-		private static bool IsWorthLeaving(int x, int y)
+		private static bool IsAnyoneAt(int x, int y)
 		{
+			var cell = new Rectangle(x * 16, y * 16, 16, 16);
+			foreach (Player player in Main.ActivePlayers) {
+				if (player.Hitbox.Intersects(cell))
+					return true;
+			}
+			return false;
+		}
+
+		/// <summary>Treasure is left for the player, along with what it stands on. So is whatever holds up the player's furniture.</summary>
+		private static bool IsWorthLeaving(VillageState village, int x, int y)
+		{
+			if (!village.IsPlayerPlaced(x, y) && village.IsSupport(x, y))
+				return true;
 			if (Main.tile[x, y].HasTile && Outfitting.IsHopeless(Main.tile[x, y].TileType))
 				return true;
-			static bool IsTreasure(Tile tile) => tile.HasTile && (Main.tileContainer[tile.TileType] || tile.TileType is TileID.Heart or TileID.ShadowOrbs or TileID.DemonAltar);
+			static bool IsTreasure(Tile tile) => tile.HasTile && (Main.tileContainer[tile.TileType] || tile.TileType is TileID.Heart or TileID.ShadowOrbs or TileID.DemonAltar or TileID.Larva or TileID.PlanteraBulb);
 			return y > Main.worldSurface && (IsTreasure(Main.tile[x, y]) || IsTreasure(Main.tile[x, y - 1]));
 		}
 
@@ -201,12 +312,19 @@ namespace HearthVale.Common.Villages
 		private static bool CanDig(VillageState village, int x, int y)
 		{
 			Tile tile = Main.tile[x, y];
-			if (village.IsPlayerPlaced(x, y))
+			if (village.IsPlayerPlaced(x, y) || village.IsSupport(x, y))
 				return false;
 			// Deep down, old cabins and mine tracks are fair game.
 			if (y > Main.worldSurface)
 				return !Main.tileDungeon[tile.TileType] && tile.TileType is not (TileID.LihzahrdBrick or TileID.LihzahrdAltar) && !Main.wallDungeon[tile.WallType];
-			return Terrain.IsNatural(tile) || tile.TileType is TileID.Rope or TileID.Stalactite || Decor.IsOurs(tile) || Ores.ItemFor(tile.TileType) != 0;
+			return Terrain.IsNatural(tile) || tile.TileType is TileID.Rope or TileID.Stalactite or TileID.DesertFossil || Decor.IsOurs(tile) || Ores.ItemFor(tile.TileType) != 0;
+		}
+
+		private void LayStep(int step)
+		{
+			int column = StepColumn(step);
+			if (Construction.PlaceFitting(Mouth.X + column, RowOf(step), TileID.Platforms) && !IsLanding(step))
+				Construction.SetSlope(Mouth.X + column, RowOf(step), StepColumn(step + 1) > column ? SlopeType.SlopeDownLeft : SlopeType.SlopeDownRight);
 		}
 
 		/// <summary>Covers the top again as soon as its ground is dug out.</summary>
@@ -219,21 +337,33 @@ namespace HearthVale.Common.Villages
 		private void FinishRow(int row)
 		{
 			for (int x = Mouth.X; x < Mouth.X + Width; x++) {
-				if (Main.tile[x, row].HasTile && Main.tileCut[Main.tile[x, row].TileType])
+				if (Terrain.IsFlimsy(Main.tile[x, row]))
 					WorldGen.KillTile(x, row, noItem: true);
 			}
 
-			int column = StepColumn(Depth), stepX = Mouth.X + column;
-			if (Construction.PlaceFitting(stepX, row, TileID.Platforms) && Depth % (Width - 1) != 0) {
-				bool goingRight = StepColumn(Depth + 1) > column;
-				Construction.SetSlope(stepX, row, goingRight ? SlopeType.SlopeDownLeft : SlopeType.SlopeDownRight);
-			}
+			LayStep(Depth);
+			int column = StepColumn(Depth);
 			if (Depth % TorchSpacing == TorchSpacing / 2)
 				Construction.PlaceFitting(column < Width / 2 ? Mouth.X + Width - 1 : Mouth.X, row, TileID.Torches);
 		}
 
+		// The day a search found nothing, and how things stood. It would find nothing again until something changes.
+		private static (int Day, int Left, int Right, int Open)? noSite;
+
+		public static void LookAgain() => noSite = null;
+
 		/// <summary>Looks for flat, empty ground to start a quarry, as near to a given column as possible.</summary>
 		public static Quarry TryFind(VillageState village, int near, int digger)
+		{
+			var now = (village.Day, village.Left, village.Right, village.Quarries.Count(q => !q.Exhausted));
+			if (noSite == now)
+				return null;
+			Quarry found = Search(village, near, digger);
+			noSite = found == null ? now : null;
+			return found;
+		}
+
+		private static Quarry Search(VillageState village, int near, int digger)
 		{
 			// Somewhere the road already goes is best. Otherwise the road will be extended to meet it.
 			(int left, int right) = Roads.Reach(village);

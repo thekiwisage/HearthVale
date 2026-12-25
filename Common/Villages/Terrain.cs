@@ -1,5 +1,8 @@
+using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.DataStructures;
 using Terraria.ID;
+using Terraria.ObjectData;
 
 namespace HearthVale.Common.Villages
 {
@@ -17,29 +20,88 @@ namespace HearthVale.Common.Villages
 			TileID.Copper, TileID.Tin, TileID.Iron, TileID.Lead,
 			TileID.StoneSlab, TileID.Marble, TileID.Granite, TileID.MushroomGrass,
 			TileID.Trees, TileID.PalmTree, TileID.VanityTreeSakura, TileID.VanityTreeYellowWillow, TileID.Saplings, TileID.Cactus,
-			TileID.SmallPiles, TileID.LargePiles, TileID.LargePiles2, TileID.Sunflower, TileID.FallenLog, TileID.DyePlants);
+			TileID.SmallPiles, TileID.LargePiles, TileID.LargePiles2, TileID.Sunflower, TileID.FallenLog, TileID.DyePlants,
+			// Whatever else grows by itself, or it would stop a road.
+			TileID.Bamboo, TileID.MushroomTrees, TileID.LilyPad, TileID.Cattail, TileID.PlantDetritus, TileID.Coral, TileID.Seaweed, TileID.Stalactite,
+			TileID.GolfGrass, TileID.GolfGrassHallowed, TileID.CorruptJungleGrass, TileID.CrimsonJungleGrass,
+			TileID.GreenMoss, TileID.BrownMoss, TileID.RedMoss, TileID.BlueMoss, TileID.PurpleMoss);
 
 		/// <summary>Flat columns kept outside each door. Without them, people coming downhill bump into the lintel.</summary>
 		public const int Doorstep = 3;
+
+		private const int IslandReach = 50;
+		private const int Overhang = 12;
 
 		/// <summary>How far above or below the floor the ground may be at this column: 0 on the plot and doorstep, then one per tile.</summary>
 		public static int SlopeAt(Microsoft.Xna.Framework.Rectangle area, int x) =>
 			System.Math.Max(0, System.Math.Max(area.Left - x, x - area.Right + 1) - Doorstep);
 
+		/// <summary>Grass, flowers and the like, which break at a touch. A few things do so with consequences, and are left alone.</summary>
+		public static bool IsFlimsy(Tile tile) => tile.HasTile && Main.tileCut[tile.TileType] && tile.TileType is not (TileID.Larva or TileID.PlanteraBulb);
+
 		public static bool IsNatural(Tile tile) => NaturalTiles[tile.TileType] || Main.tileCut[tile.TileType];
+
+		private static readonly bool[] EarthWalls = WallID.Sets.Factory.CreateBoolSet(
+			WallID.DirtUnsafe, WallID.DirtUnsafe1, WallID.DirtUnsafe2, WallID.DirtUnsafe3, WallID.DirtUnsafe4, WallID.GrassUnsafe, WallID.FlowerUnsafe,
+			WallID.JungleUnsafe, WallID.JungleUnsafe1, WallID.JungleUnsafe2, WallID.JungleUnsafe3, WallID.JungleUnsafe4, WallID.MudUnsafe, WallID.SnowWallUnsafe, WallID.IceUnsafe,
+			WallID.CorruptGrassUnsafe, WallID.CrimsonGrassUnsafe, WallID.HallowedGrassUnsafe, WallID.EbonstoneUnsafe, WallID.CrimstoneUnsafe);
+
+		// Every kind of natural cave and desert wall, in the order the game numbers them, along with what corruption and the hallow turn them into.
+		private static bool IsCaveWall(int type) => type is >= 54 and <= 59 or 61 or 185 or >= 187 and <= 222;
+
+		/// <summary>True for the backing that natural ground leaves behind when it is dug away. The kinds a player can place are different.</summary>
+		public static bool IsEarthWall(Tile tile) => EarthWalls[tile.WallType] || IsCaveWall(tile.WallType);
+
+		/// <summary>Takes away any such backing left hanging in the air above the ground.</summary>
+		public static void ClearEarthWalls(int x, int ground, int height)
+		{
+			for (int y = ground - height; y < ground; y++) {
+				if (!IsEarthWall(Main.tile[x, y]) || IsGround(Main.tile[x, y]) || VillageSystem.Village?.IsPlayersWall(x, y) == true)
+					continue;
+				if (Construction.IsHeld(x, y))
+					return;
+				Main.tile[x, y].WallType = WallID.None;
+				WorldGen.SquareWallFrame(x, y);
+				Construction.Sync(x, y);
+			}
+		}
 
 		/// <summary>The giant hollow trees that some worlds have. Roads pass straight through them.</summary>
 		public static bool IsLivingTree(Tile tile) => tile.HasTile && tile.TileType is TileID.LivingWood or TileID.LeafBlock;
 
+		/// <summary>The whole of any piece of furniture or the like that takes up more than one tile, or null.</summary>
+		public static Rectangle? ObjectAt(int x, int y)
+		{
+			Tile tile = Main.tile[x, y];
+			if (!tile.HasTile || !Main.tileFrameImportant[tile.TileType] || TileObjectData.GetTileData(tile) is not TileObjectData data || data.Width * data.Height <= 1)
+				return null;
+			Point16 corner = TileObjectData.TopLeft(x, y);
+			return corner == Point16.NegativeOne ? null : new Rectangle(corner.X, corner.Y, data.Width, data.Height);
+		}
+
 		public static bool IsGround(Tile tile) =>
 			tile.HasTile && Main.tileSolid[tile.TileType] && !Main.tileSolidTop[tile.TileType];
 
-		/// <summary>Where to start looking down for the surface: <paramref name="top"/>, or higher if that is inside a hill.</summary>
+		/// <summary>Floating islands rest on clouds, which are found nowhere else.</summary>
+		private static bool IsCloud(Tile tile) => tile.HasTile && tile.TileType is TileID.Cloud or TileID.RainCloud or TileID.SnowCloud;
+
+		/// <summary>Where to start looking down for the surface: <paramref name="top"/>, or higher if that is inside a hill, or lower if it is over an island.</summary>
 		public static int OpenAir(int x, int top)
 		{
 			int y = System.Math.Max(50, top);
+			for (int below = y + IslandReach; below > System.Math.Max(50, y - IslandReach); below--) {
+				if (IsCloud(Main.tile[x, below]))
+					return below + 1;
+			}
 			while (y > 50 && IsGround(Main.tile[x, y]))
 				y--;
+			// That may only be a cave with more of the hill on top.
+			for (int above = y; above > 50 && above > y - Overhang; above--) {
+				if (IsCloud(Main.tile[x, above]))
+					break;
+				if (IsGround(Main.tile[x, above]) && IsNatural(Main.tile[x, above]))
+					y = above - 1;
+			}
 			return y;
 		}
 
@@ -75,11 +137,24 @@ namespace HearthVale.Common.Villages
 			ushort type = sample.TileType;
 			if (!IsGround(sample) || type == TileID.StoneSlab || !IsNatural(sample))
 				return (TileID.Dirt, TileID.Dirt);
-			if (TileID.Sets.Grass[type])
-				return (type, type == TileID.JungleGrass ? TileID.Mud : TileID.Dirt);
-			// Loose sand would fall straight through.
-			if (TileID.Sets.Falling[type])
-				return (TileID.HardenedSand, TileID.HardenedSand);
+			if (type is TileID.JungleGrass or TileID.MushroomGrass or TileID.CorruptJungleGrass or TileID.CrimsonJungleGrass)
+				return (type, TileID.Mud);
+			if (TileID.Sets.Grass[type] || TileID.Sets.GrassSpecial[type])
+				return (type, TileID.Dirt);
+			if (Main.tileMoss[type])
+				return (type, TileID.Stone);
+			// Loose ground would fall straight through.
+			if (TileID.Sets.Falling[type]) {
+				ushort firm = type switch {
+					TileID.Ebonsand => TileID.CorruptHardenedSand,
+					TileID.Crimsand => TileID.CrimsonHardenedSand,
+					TileID.Pearlsand => TileID.HallowHardenedSand,
+					TileID.Slush => TileID.SnowBlock,
+					TileID.Silt => TileID.Stone,
+					_ => TileID.HardenedSand
+				};
+				return (firm, firm);
+			}
 			return (type, type);
 		}
 	}

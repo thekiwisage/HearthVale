@@ -40,6 +40,12 @@ namespace HearthVale.Content.NPCs
 		public Action Finish;
 		public bool IsPickup;
 
+		/// <summary>True once there is no point in finishing, as when someone else has done it.</summary>
+		public Func<bool> IsMoot;
+
+		/// <summary>What they say they are doing, as a key under Activities. Null for whatever their profession usually says.</summary>
+		public string Says;
+
 		/// <summary>The quarry this happens at the bottom of.</summary>
 		public Quarry Quarry;
 
@@ -69,7 +75,13 @@ namespace HearthVale.Content.NPCs
 		private bool hauling;
 
 		// Items knocked loose by this villager's own work, which nobody else has a claim to.
-		private readonly HashSet<int> harvest = new();
+		private readonly HashSet<Item> harvest = new(ReferenceEqualityComparer.Instance);
+
+		// Whether they are at a loose end rather than taking a break.
+		private bool isIdle;
+
+		/// <summary>True for someone on their way to, or at, a job in a quarry.</summary>
+		protected bool IsDigging => job?.Quarry != null;
 
 		/// <summary>Gatherers fill their arms before going to the storehouse. Everyone else drops things off as they find them.</summary>
 		protected virtual bool IsGatherer => false;
@@ -100,7 +112,10 @@ namespace HearthVale.Content.NPCs
 		}
 
 		/// <summary>Number of items in their arms.</summary>
-		public int Burden => pack.Values.Sum() + Enum.GetValues<Good>().Sum(g => carried[(int)g] / Economy.UnitsPerItem(g));
+		public int Burden => pack.Where(p => !IsCoin(p.Key)).Sum(p => p.Value) + Enum.GetValues<Good>().Sum(g => carried[(int)g] / Economy.UnitsPerItem(g));
+
+		// Coins go in a purse, and take up no room.
+		private static bool IsCoin(int type) => ContentSamples.ItemsByType[type].IsACoin;
 
 		/// <summary>Takes everything out of the pack that does not come in stacks, such as weapons and accessories.</summary>
 		protected List<int> TakeSingles()
@@ -118,7 +133,7 @@ namespace HearthVale.Content.NPCs
 		/// <summary>What they are carrying, as chat icons.</summary>
 		protected string CarriedList {
 			get {
-				var items = pack.OrderBy(p => ContentSamples.ItemsByType[p.Key].maxStack == 1 ? 0 : 1).ThenByDescending(p => p.Value).Take(6).Select(p => (p.Key, p.Value)).ToList();
+				var items = pack.OrderBy(p => IsCoin(p.Key) ? 2 : ContentSamples.ItemsByType[p.Key].maxStack == 1 ? 0 : 1).ThenByDescending(p => p.Value).Take(6).Select(p => (p.Key, p.Value)).ToList();
 				if (carried[(int)Good.Stone] > 0)
 					items.Add((ItemID.StoneBlock, carried[(int)Good.Stone]));
 				return string.Join(" ", items.Select(i => $"[i/s{i.Item2}:{i.Item1}]"));
@@ -128,22 +143,28 @@ namespace HearthVale.Content.NPCs
 		/// <summary>Remembers whatever an action drops, so that all of it can be picked up at once.</summary>
 		protected void ClaimDrops(Action action)
 		{
-			var before = new HashSet<int>();
+			// By object, because a new item does not know its own index until it is first updated.
+			var before = new HashSet<Item>(ReferenceEqualityComparer.Instance);
 			foreach (Item item in Main.ActiveItems)
-				before.Add(item.whoAmI);
+				before.Add(item);
 			action();
-			foreach (Item item in Main.ActiveItems) {
-				if (!before.Contains(item.whoAmI))
-					harvest.Add(item.whoAmI);
+			for (int i = 0; i < Main.maxItems; i++) {
+				if (Main.item[i].active && !before.Contains(Main.item[i]))
+					harvest.Add(Main.item[i]);
 			}
 		}
 
+		private static bool IsLoose(Item item) => item.active && Array.IndexOf(Main.item, item) >= 0;
+
 		private bool MayTake(Item item)
 		{
-			if (!Collects(item) || Economy.GoodFor(item) == null && VillageSystem.Village is VillageState village && Storehouse.Find(village) == null)
+			if (!Belongings.IsFree(item) || !Collects(item) || Economy.GoodFor(item) == null && VillageSystem.Village is VillageState village && Storehouse.Find(village) == null)
 				return false;
-			if (harvest.Contains(item.whoAmI))
+			if (harvest.Contains(item))
 				return true;
+			// Somebody had this reforged.
+			if (item.prefix != 0)
+				return false;
 			// Never from under a player's nose.
 			if (item.timeSinceItemSpawned < PickupAge)
 				return false;
@@ -157,7 +178,11 @@ namespace HearthVale.Content.NPCs
 		/// <summary>Scoops up everything useful underfoot.</summary>
 		private void GatherUnderfoot()
 		{
-			if (healTimer % 10 != 0 || IsFull)
+			if (healTimer % 10 != 0)
+				return;
+			if (harvest.Count > 0)
+				harvest.RemoveWhere(i => !IsLoose(i));
+			if (IsFull)
 				return;
 			Rectangle reach = NPC.Hitbox;
 			reach.Inflate(PickupReach, PickupReach / 2);
@@ -165,7 +190,6 @@ namespace HearthVale.Content.NPCs
 				if (reach.Intersects(item.Hitbox) && MayTake(item))
 					PickUp(item, item.type);
 			}
-			harvest.RemoveWhere(i => !Main.item[i].active);
 		}
 
 		/// <summary>Runs the working day. Returns where to walk to, or null to stay put.</summary>
@@ -180,9 +204,11 @@ namespace HearthVale.Content.NPCs
 
 			if (resting > 0) {
 				resting--;
-				Activity = Activity.Resting;
+				Activity = isIdle ? Activity.Idle : Activity.Resting;
 				return null;
 			}
+
+			isIdle = false;
 
 			if (IsFull) {
 				hauling = true;
@@ -209,16 +235,22 @@ namespace HearthVale.Content.NPCs
 				job ??= FindJob(village, record);
 				if (job == null) {
 					Activity = Activity.Idle;
+					isIdle = true;
 					resting = NothingToDoTime;
 					return null;
 				}
+			}
+
+			if (job.IsMoot?.Invoke() == true) {
+				job = null;
+				return null;
 			}
 
 			if (job.Quarry != null) {
 				Activity = Activity.Traveling;
 				if (shaft == null && !IsInside(job.Quarry.Entrance))
 					return job.Quarry.Entrance;
-				if (!ClimbDownTo(job.Quarry))
+				if (!ClimbDownTo(job.Quarry, job.Column == null ? StepsAbove : 0, isOnFloor: job.Column != null))
 					return null;
 				if (job.Column is int column && !WalkCauseway(village.Causeway, column))
 					return null;
@@ -236,8 +268,11 @@ namespace HearthVale.Content.NPCs
 				ShowWork();
 				job.Strike();
 			}
-			if (++progress >= job.Ticks) {
+			float pace = Wellbeing.Pace(record) * (IsGatherer && village.Knows("Tools") ? 1.2f : 1);
+			if (++progress >= job.Ticks / pace) {
 				Job done = job;
+				if (!done.IsPickup)
+					Wellbeing.Practise(record, done.Ticks);
 				job = null;
 				done.Finish?.Invoke();
 				if (!IsGatherer && Burden == 0)
@@ -247,18 +282,20 @@ namespace HearthVale.Content.NPCs
 		}
 
 		/// <summary>Someone who cannot get where they are going stops trying, so the village never grinds to a halt.</summary>
-		private void GiveUpTask(VillageState village)
+		private void GiveUpTask(VillageState village, bool mustMove)
 		{
 			Deposit(village);
 			job = null;
 			hauling = false;
 			resting = NothingToDoTime;
 			travelDirection = 0;
-			MoveTo(village.QuarryAt(NPC.Bottom)?.Exit ?? Middle(village.Hall.Area));
+			if (mustMove)
+				UseMirror(village.QuarryAt(NPC.Bottom)?.Exit ?? Middle(village.Hall.Area));
 		}
 
 		private void EndShift(VillageState village)
 		{
+			harvest.Clear();
 			Deposit(village);
 			job = null;
 			hauling = false;
@@ -273,7 +310,7 @@ namespace HearthVale.Content.NPCs
 			resting = 0;
 		}
 
-		protected void DropEverythingOff() => hauling = Burden > 0;
+		protected void DropEverythingOff() => hauling = Burden > 0 || pack.Count > 0;
 
 		private void Deposit(VillageState village)
 		{
@@ -281,8 +318,12 @@ namespace HearthVale.Content.NPCs
 				village.Gather((Good)i, carried[i]);
 				carried[i] = 0;
 			}
-			foreach ((int type, int stack) in pack.ToList())
-				Storehouse.Add(village, type, stack);
+			foreach ((int type, int stack) in pack.ToList()) {
+				if (Storehouse.Add(village, type, stack) is int left and > 0) {
+					Rectangle floor = Middle((Storehouse.Find(village) ?? village.Hall).Area);
+					PutDown(type, left, new Rectangle(floor.X * 16, (floor.Bottom - 3) * 16, floor.Width * 16, 16), leaveThere: true);
+				}
+			}
 			pack.Clear();
 		}
 
@@ -320,13 +361,14 @@ namespace HearthVale.Content.NPCs
 				Place = Around(spot.X, spot.Y),
 				Target = spot,
 				Ticks = PickupTime,
+				IsMoot = () => !IsLoose(prize),
 				Finish = () => PickUp(prize, type)
 			};
 		}
 
 		private void PickUp(Item item, int type)
 		{
-			if (!item.active || item.type != type || item.Distance(NPC.Center) > 96)
+			if (!IsLoose(item) || item.type != type || item.Distance(NPC.Center) > 96)
 				return;
 
 			int count = Math.Min(item.stack, Capacity - Burden);
@@ -354,7 +396,7 @@ namespace HearthVale.Content.NPCs
 		/// <summary>Says what this villager is up to, in their own words.</summary>
 		public virtual string DescribeActivity()
 		{
-			string key = Activity is Activity.Working or Activity.Traveling ? $"{Activity}.{Name}" : Activity.ToString();
+			string key = Activity is Activity.Working or Activity.Traveling ? job?.Says ?? $"{Activity}.{Name}" : Activity.ToString();
 			return VillageSystem.Text($"Activities.{key}");
 		}
 	}

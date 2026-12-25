@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.IO;
 using HearthVale.Common.Villages;
 using Microsoft.Xna.Framework;
@@ -25,7 +26,11 @@ namespace HearthVale.Content.NPCs
 		private const int JumpWhenStuckFor = 20;
 		private const int GiveUpWalkingAfter = 900;
 		private const int ClimbAfter = 90;
-		private const int ComplainAfter = 300;
+		private const int ComplainAfter = 200;
+		private const int BackUpEvery = 240;
+		private const int BackUpTime = 100;
+		private const int LeaveTime = 900;
+		private const int ClearOfTrouble = 12 * 16;
 
 		// Vanilla passive AI states, held in NPC.ai[0].
 		private const float Standing = 0f;
@@ -39,12 +44,21 @@ namespace HearthVale.Content.NPCs
 		private int healTimer;
 		private bool isPaused;
 
+		/// <summary>Set to hold still partway along a course.</summary>
+		protected bool IsHalted;
+
 		// Set while walking somewhere on purpose: which way, and how long since getting any closer.
 		private int travelDirection;
 		private bool isChasing;
 		private float lastTarget;
 		private float closest;
 		private int stuckTimer;
+
+		// Set while backing out of somewhere there is no way through.
+		private int backingOut;
+		private int backDirection;
+		private bool isLeaving;
+		private float leftFrom;
 
 		public override void SetStaticDefaults()
 		{
@@ -76,11 +90,17 @@ namespace HearthVale.Content.NPCs
 		public override string GetChat()
 		{
 			string line = VillageSystem.Text($"Dialogue.{Name}.{Main.rand.Next(DialogueLines)}");
-			return VillagerId < 0 ? line : $"{line}\n\n{DescribeActivity()}";
+			if (VillagerId < 0)
+				return line;
+			string state = VillageSystem.Village is VillageState village && village.Find(VillagerId) is VillagerRecord record ? $"\n{Wellbeing.Describe(village, record)}" : "";
+			return $"{line}\n\n{DescribeActivity()}{state}";
 		}
 
 		/// <summary>Where this villager spends the night: at their own bedside, unless their job says otherwise.</summary>
 		protected virtual Rectangle NightPost(VillagerRecord record) => Bedside(record);
+
+		/// <summary>Goes out to meet raiders instead of staying indoors.</summary>
+		protected virtual bool Defends => false;
 
 		/// <summary>Stays up at night instead of sleeping.</summary>
 		protected virtual bool KeepsWatch => false;
@@ -92,6 +112,9 @@ namespace HearthVale.Content.NPCs
 
 		/// <summary>Anything that takes the place of the usual day and night, such as a journey. Returns true while it does.</summary>
 		protected virtual bool HasPlans(VillageState village) => false;
+
+		/// <summary>The game works out defense afresh every tick from the default, adding to it as bosses are beaten.</summary>
+		protected void SetDefense(int defense) => NPC.defense = NPC.defDefense = defense;
 
 		/// <summary>Extra behaviour each tick. Not called on multiplayer clients.</summary>
 		protected virtual void DoJob(VillageState village) { }
@@ -108,21 +131,37 @@ namespace HearthVale.Content.NPCs
 
 			if (++healTimer >= HealInterval) {
 				healTimer = 0;
-				NPC.life = Math.Min(NPC.life + 1, NPC.lifeMax);
+				NPC.life = Math.Min(NPC.life + (village.Knows("Medicine") ? 4 : 1), NPC.lifeMax);
 			}
 
 			CloseDoorBehind();
 			DoJob(village);
+			if (GazeIntoMirror()) {
+				isPaused = true;
+				return !IsOffGround;
+			}
 
 			// Work by day and go home at night. Vanilla handles wandering and stopping to talk.
-			Rectangle bed = NightPost(record);
-			bool isHome = IsInside(bed);
+			FindBed(village, record);
+			bool isDefending = Defends && Raids.IsOn && !Main.dayTime && !IsFollowing;
+			if (isDefending)
+				wakeTimer = WakeTime;
+			Rectangle? approach = isDefending ? null : BedApproach();
+			Rectangle post = isDefending ? Raids.Front(village) : approach ?? NightPost(record);
+			bool isHome = IsInside(post);
 			bool talking = IsTalking();
 			if (talking)
 				fightingDirection = 0;
-			if (!talking && Fight(village)) {
+			if (!talking && Sleep(village)) {
+				fightingDirection = 0;
+				travelDirection = 0;
+			}
+			else if (!talking && Fight(village)) {
 				// Monsters come before work and sleep.
 				Activity = Activity.Fighting;
+				// Fighting takes both feet on the ground.
+				if (IsFollowing && IsOnCourse && CavePaths.HasFloor((int)(NPC.Center.X / 16), (int)((NPC.Bottom.Y - 1) / 16)))
+					LeaveCourse();
 			}
 			else if (talking) {
 				travelDirection = 0;
@@ -144,11 +183,16 @@ namespace HearthVale.Content.NPCs
 			}
 			else {
 				EndShift(village);
-				Activity = !isHome ? Activity.GoingHome : KeepsWatch ? Activity.OnWatch : Activity.Sleeping;
-				if (isHome)
-					travelDirection = 0;
+				Activity = !isHome ? Activity.GoingHome : KeepsWatch || isDefending ? Activity.OnWatch : Activity.Sleeping;
+				if (!isHome)
+					Travel(village, post);
 				else
-					Travel(village, bed);
+					travelDirection = 0;
+				if (isHome && approach != null) {
+					Activity = Activity.GoingHome;
+					if (wakeTimer == 0 && NPC.velocity.Y == 0)
+						GoToBed();
+				}
 			}
 
 			isPaused = talking || fightingDirection != 0;
@@ -164,6 +208,13 @@ namespace HearthVale.Content.NPCs
 
 		private void Travel(VillageState village, Rectangle destination)
 		{
+#if DEBUG
+			destination = PlaceForTest ?? destination;
+#endif
+			if (backingOut > 0) {
+				BackOut(village);
+				return;
+			}
 			MoveToward(destination.Center.X * 16 + 8, chasing: false);
 
 			if (stuckTimer == ComplainAfter) {
@@ -174,23 +225,52 @@ namespace HearthVale.Content.NPCs
 			if (stuckTimer > 0 && stuckTimer % ClimbAfter == 0 && ClimbBackUp(village))
 				return;
 
+			// Another run at it from further back often does it.
+			if (stuckTimer > 0 && stuckTimer % BackUpEvery == 0) {
+				backingOut = BackUpTime;
+				backDirection = -travelDirection;
+				isLeaving = false;
+			}
+
 			if (Main.dayTime && stuckTimer > GiveUpWorkAfter) {
-				GiveUpTask(village);
+				// Walk away if home is the other way.
+				int homeward = NPC.Center.X < village.Hall.Area.Center.X * 16 ? 1 : -1;
+				if (homeward == travelDirection) {
+					GiveUpTask(village, mustMove: true);
+					return;
+				}
+				backingOut = LeaveTime;
+				backDirection = homeward;
+				isLeaving = true;
+				leftFrom = NPC.Center.X;
 			}
 			else if (!Main.dayTime && stuckTimer > GiveUpWalkingAfter) {
 				// Last resort for someone who cannot reach their own bed.
-				MoveTo(destination);
-				travelDirection = 0;
+				UseMirror(KeepsWatch || Raids.IsOn ? Middle(village.Hall.Area) : destination);
 			}
 		}
 
-		/// <summary>Puts this villager somewhere directly. The rectangle's last row is the ground.</summary>
-		protected void MoveTo(Rectangle place)
+#if DEBUG
+		public Rectangle? PlaceForTest;
+#endif
+
+		/// <summary>Turns round and climbs out the way they came.</summary>
+		private void BackOut(VillageState village)
 		{
-			LeaveCourse();
-			NPC.Bottom = new Vector2(place.Center.X * 16 + 8, (place.Bottom - 1) * 16);
-			NPC.velocity = Vector2.Zero;
-			NPC.netUpdate = true;
+			backingOut--;
+			travelDirection = backDirection;
+			NPC.ai[0] = Walking;
+			NPC.ai[1] = 60f;
+			NPC.direction = travelDirection;
+			if (!isLeaving)
+				return;
+			bool isClear = Math.Abs(NPC.Center.X - leftFrom) > ClearOfTrouble;
+			if (isClear || backingOut == 0) {
+				backingOut = 0;
+				stuckTimer = 0;
+				// Being moved is the last resort.
+				GiveUpTask(village, mustMove: !isClear);
+			}
 		}
 
 		protected void WalkTo(float x) => MoveToward(x, chasing: false);
@@ -296,8 +376,13 @@ namespace HearthVale.Content.NPCs
 			if (travelDirection != 0) {
 				NPC.direction = travelDirection;
 				NPC.velocity.X = travelDirection * WalkSpeed;
+				if (backingOut > 0 && NPC.collideX && NPC.velocity.Y == 0)
+					NPC.velocity.Y = -6.5f;
+				// Swim up a bank, and out over the top of it.
+				if (NPC.wet && NPC.collideX && !isChasing && NPC.velocity.Y > -3)
+					NPC.velocity.Y = -6.5f;
 				// A monster being knocked back is no reason to jump; a wall is.
-				if (NPC.velocity.Y == 0 && stuckTimer > 0 && stuckTimer % JumpWhenStuckFor == 0 && (!isChasing || NPC.collideX) || IsAway && NPC.collideX && NPC.velocity.Y == 0)
+				if (NPC.velocity.Y == 0 && backingOut == 0 && stuckTimer > 0 && stuckTimer % JumpWhenStuckFor == 0 && (!isChasing || NPC.collideX) || IsAway && NPC.collideX && NPC.velocity.Y == 0)
 					NPC.velocity.Y = -6.5f;
 			}
 
@@ -309,17 +394,19 @@ namespace HearthVale.Content.NPCs
 			}
 
 			// Rescue anyone who was knocked far away, fell down a hole, or was walled in.
-			int ground = village.Hall.GroundY;
-			bool stray = !underground && (x < village.Left - StrayLimit || x > village.Right + StrayLimit || y > ground + StrayLimit * 2)
+			bool stray = !underground && (x < village.Left - StrayLimit || x > village.Right + StrayLimit || y > village.Buildings.Max(b => b.GroundY) + StrayLimit * 2)
 				|| !IsOffGround && !IsFollowing && Collision.SolidCollision(NPC.position + new Vector2(4, 4), NPC.width - 8, NPC.height - 16);
-			if (stray && Main.netMode != NetmodeID.MultiplayerClient) {
-				LeaveCourse();
-				NPC.Bottom = new Vector2(village.Hall.Area.Center.X * 16 + 8, ground * 16);
-				NPC.velocity = Vector2.Zero;
-				NPC.netUpdate = true;
-			}
+			if (stray && Main.netMode != NetmodeID.MultiplayerClient)
+				UseMirror(Middle(village.Hall.Area));
 
-			ClimbAlong(isPaused);
+			ClimbAlong(isPaused || IsHalted);
+		}
+
+		// Being struck in any way at night gets someone out of bed, and keeps them up for a while.
+		public override void HitEffect(NPC.HitInfo hit)
+		{
+			if (!Main.dayTime || wayToBed != null)
+				wakeTimer = WakeTime;
 		}
 
 		private void Face(int direction)
@@ -335,6 +422,8 @@ namespace HearthVale.Content.NPCs
 			if (record == null)
 				return;
 			record.Alive = false;
+			VillageSystem.Village.LastDeath = VillageSystem.Village.Day;
+			DropLoad();
 			VillageSystem.Announce("Village.Death", record.Name, VillageSystem.ProfessionName(record.Profession));
 		}
 

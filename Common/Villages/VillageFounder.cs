@@ -80,8 +80,9 @@ namespace HearthVale.Common.Villages
 				Tile tile = Main.tile[x, y];
 				if (tile.LiquidAmount > 0)
 					return -1;
+				// Solid from the very first row means that this is the inside of a mountain.
 				if (tile.HasTile && Main.tileSolid[tile.TileType] && !Main.tileSolidTop[tile.TileType])
-					return IsBuildable(tile) ? y : -1;
+					return IsBuildable(tile) && y > Math.Max(50, Main.spawnTileY - 100) ? y : -1;
 			}
 			return -1;
 		}

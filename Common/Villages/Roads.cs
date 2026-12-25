@@ -27,6 +27,11 @@ namespace HearthVale.Common.Villages
 		private const int GapReach = 20;
 		private const int PostSpacing = 8;
 		private const int MaxPost = 45;
+		private const int CutHeight = 16;
+		private const int BuriedDepth = 5;
+		private const int OldDeckDepth = 12;
+		private const int OldDeckHeight = 20;
+		private const int WalkUnder = 5;
 
 		/// <summary>What the land is like at one column.</summary>
 		/// <param name="Top">First solid row from the sky, even if it is only a thin crust.</param>
@@ -39,12 +44,21 @@ namespace HearthVale.Common.Villages
 		/// <summary>The planned road from the first building or quarry to the last.</summary>
 		public class Route
 		{
+			public VillageState Village;
 			public int Left;
 			public Column[] Columns;
 			/// <summary>Row people will walk on, per column.</summary>
 			public int[] Path;
 
-			public bool IsBridge(int i) => !Columns[i].Fixed && Columns[i].Ours && (Columns[i].Water > 0 || Columns[i].Land - Path[i] > ShallowFill);
+			public bool IsBridge(int i) => !Columns[i].Fixed && (Columns[i].Ours ? Columns[i].Water > 0 || Columns[i].Land - Path[i] > ShallowFill : IsOver(i));
+
+			// Ground that must be left alone can still be passed over.
+			private bool IsOver(int i)
+			{
+				Tile deck = Main.tile[Left + i, Path[i]];
+				return Columns[i].Land > Path[i] && !Village.IsPlayerPlaced(Left + i, Path[i])
+					&& (!deck.HasTile || Main.tileCut[deck.TileType] || deck.TileType == TileID.Platforms);
+			}
 
 			public bool IsFlat(int i) => i > 0 && i < Path.Length - 1 && Path[i - 1] == Path[i] && Path[i + 1] == Path[i];
 
@@ -85,6 +99,11 @@ namespace HearthVale.Common.Villages
 						water = y;
 					continue;
 				}
+				if (village.IsPlayerPlaced(x, y) && Underneath(x, y) is int below) {
+					y = below;
+					top = 0;
+					continue;
+				}
 				if (top == 0)
 					top = y;
 				bool ours = CanDig(village, x, y);
@@ -94,12 +113,32 @@ namespace HearthVale.Common.Villages
 			return new Column(top == 0 ? NoGround : top, NoGround, water, false, true);
 		}
 
+		/// <summary>The lowest row of a roof, bridge or lintel, if there is room to walk beneath it. Null if it stands on the ground.</summary>
+		private static int? Underneath(int x, int y)
+		{
+			static bool IsDoor(int x, int y) => Main.tile[x, y].HasTile && Main.tile[x, y].TileType == TileID.ClosedDoor;
+			while (y < Main.worldSurface && Terrain.IsGround(Main.tile[x, y + 1]) && !IsDoor(x, y + 1)) {
+				y++;
+				// It stands on the land itself, whatever caves there may be below.
+				if (Terrain.IsNatural(Main.tile[x, y]) && VillageSystem.Village?.IsPlayerPlaced(x, y) != true)
+					return null;
+			}
+			if (IsDoor(x, y + 1) && IsDoor(x, y + 3))
+				return y + 3;
+			for (int open = 1; open <= WalkUnder; open++) {
+				if (Terrain.IsGround(Main.tile[x, y + open]) || Main.tile[x, y + open].LiquidAmount > 0)
+					return null;
+			}
+			return y;
+		}
+
 		/// <summary>A single layer with nothing under it, which will not do for a road.</summary>
 		private static bool IsCrust(int x, int y) =>
 			!Terrain.IsGround(Main.tile[x, y + 1]) && !Terrain.IsGround(Main.tile[x, y + 2]) && !Terrain.IsGround(Main.tile[x, y + 3]);
 
 		private static bool CanDig(VillageState village, int x, int y) =>
-			(Terrain.IsNatural(Main.tile[x, y]) || IsRope(Main.tile[x, y])) && !village.IsPlayerPlaced(x, y);
+			// The tip of a buried pyramid gives way too, or it would cut the village in two.
+			(Terrain.IsNatural(Main.tile[x, y]) || IsRope(Main.tile[x, y]) || Main.tile[x, y].TileType is TileID.SandstoneBrick or TileID.Meteorite) && !village.IsPlayerPlaced(x, y) && !village.IsSupport(x, y);
 
 		/// <summary>Adventurers hang ropes down cliffs, but a road there does the job better.</summary>
 		private static bool IsRope(Tile tile) => tile.HasTile && tile.TileType == TileID.Rope;
@@ -151,11 +190,14 @@ namespace HearthVale.Common.Villages
 			private static bool IsFloor(int x, int y)
 			{
 				Tile tile = Main.tile[x, y];
-				if (!Terrain.IsGround(tile) && !(tile.HasTile && tile.TileType == TileID.Platforms))
+				// A bridge may be laid around a tree that the player planted.
+				bool isFirm = Terrain.IsGround(tile) && tile.TileType != TileID.ClosedDoor || tile.HasTile && (tile.TileType == TileID.Platforms
+					|| TileID.Sets.IsATreeTrunk[tile.TileType] && Main.tile[x - 1, y].HasTile && Main.tile[x - 1, y].TileType == TileID.Platforms);
+				if (!isFirm)
 					return false;
 				for (int above = 1; above <= 3; above++) {
 					Tile space = Main.tile[x, y - above];
-					if (Terrain.IsGround(space) || space.LiquidAmount > 0)
+					if (Terrain.IsGround(space) && space.TileType != TileID.ClosedDoor || space.LiquidAmount > 0)
 						return false;
 				}
 				return true;
@@ -196,7 +238,7 @@ namespace HearthVale.Common.Villages
 			var columns = new Column[right - left + 1];
 			for (int i = 0; i < columns.Length; i++)
 				columns[i] = Survey(village, left + i);
-			return new Route { Left = left, Columns = columns, Path = PlanPath(village, left, columns) };
+			return new Route { Village = village, Left = left, Columns = columns, Path = PlanPath(village, left, columns) };
 		}
 
 		/// <summary>A path meeting every building at its floor, never steeper than one tile per column, that otherwise follows the land.</summary>
@@ -258,18 +300,29 @@ namespace HearthVale.Common.Villages
 			Route route = Plan(village);
 			for (int i = 0; i < route.Path.Length; i++) {
 				Column column = route.Columns[i];
-				if (column.Fixed || !column.Ours)
+				if (column.Fixed || !column.Ours && !route.IsBridge(i))
 					continue;
-				if (Tunnel(village, route.Left + i, route.Path[i]) || (route.IsBridge(i) ? Bridge(village, route, i) : Smooth(village, route, i)))
+				Construction.TookHold = false;
+				bool worked = Tunnel(village, route, i) || (route.IsBridge(i) ? Bridge(village, route, i) : Smooth(village, route, i));
+				if (Construction.TookHold)
+					continue;
+				if (worked)
 					return true;
+				// The road is open to the sky, so nothing should hang behind it.
+				if (column.Top >= route.Path[i])
+					Terrain.ClearEarthWalls(route.Left + i, route.Path[i], CutHeight);
 			}
 			return false;
 		}
 
 		/// <summary>Cuts an archway where the road meets a living tree.</summary>
-		private static bool Tunnel(VillageState village, int x, int path)
+		private static bool Tunnel(VillageState village, Route route, int i)
 		{
-			for (int y = path - 4; y < path; y++) {
+			int x = route.Left + i, path = route.Path[i], highest = path;
+			// Someone on the next step up reaches in here with their head.
+			for (int near = Math.Max(0, i - 2); near <= Math.Min(route.Path.Length - 1, i + 2); near++)
+				highest = Math.Min(highest, route.Path[near]);
+			for (int y = highest - 4; y < path; y++) {
 				if (!Terrain.IsLivingTree(Main.tile[x, y]) || village.IsPlayerPlaced(x, y))
 					continue;
 				Construction.Dig(village, x, y);
@@ -293,11 +346,8 @@ namespace HearthVale.Common.Villages
 				return true;
 			}
 
-			// Stairs left over from an earlier road.
-			for (int y = path - 6; y < path; y++) {
-				if (RemovePlatform(village, x, y))
-					return true;
-			}
+			if (ClearOldDeck(village, x, path))
+				return true;
 
 			for (int y = column.Land - 1; y >= path; y--) {
 				Tile tile = Main.tile[x, y];
@@ -315,6 +365,11 @@ namespace HearthVale.Common.Villages
 			bool isClear = !above.HasTile || Main.tileCut[above.TileType];
 			if (Terrain.IsGround(surface) && surface.Slope != slope && isClear)
 				Construction.SetSlope(x, path, slope);
+			// Slopes that used to be the surface leave holes once they are buried.
+			for (int y = path + 1; y <= path + BuriedDepth && Terrain.IsGround(Main.tile[x, y]); y++) {
+				if (CanDig(village, x, y))
+					Construction.Square(x, y);
+			}
 			return false;
 		}
 
@@ -325,7 +380,7 @@ namespace HearthVale.Common.Villages
 			Column column = route.Columns[i];
 
 			// Clear the way, along with any soil laid over the gap before.
-			int bottom = Math.Min(column.Land, path + MaxPost);
+			int bottom = column.Ours ? Math.Min(column.Land, path + MaxPost) : path;
 			for (int y = Math.Min(column.Top, path - 4); y < bottom; y++) {
 				Tile tile = Main.tile[x, y];
 				if (!tile.HasTile || Decor.IsOurs(tile) || y > path && !Terrain.IsGround(tile) || !CanDig(village, x, y))
@@ -333,18 +388,24 @@ namespace HearthVale.Common.Villages
 				Construction.Dig(village, x, y);
 				return true;
 			}
-			for (int y = path - 4; y < path; y++) {
-				if (RemovePlatform(village, x, y))
-					return true;
-			}
+			if (ClearOldDeck(village, x, path))
+				return true;
 
 			Tile deck = Main.tile[x, path];
-			if (deck.HasTile && (deck.TileType == TileID.WoodenBeam || IsRope(deck)) && !village.IsPlayerPlaced(x, path)) {
+			// Whatever is growing or lying there goes, except furniture and graves.
+			bool isInTheWay = deck.HasTile && deck.TileType != TileID.Platforms && !Terrain.IsGround(deck) && deck.TileType != TileID.Tombstones
+				&& (Terrain.ObjectAt(x, path) == null || Terrain.IsNatural(deck));
+			if (isInTheWay && !village.IsPlayerPlaced(x, path)) {
 				Construction.Dig(village, x, path);
 				return true;
 			}
 			if (!deck.HasTile)
 				return Construction.PlaceFitting(x, path, TileID.Platforms);
+			// An earlier bridge may have been lower. Its deck would show as a second one beneath.
+			for (int y = path + 1; y < Math.Min(column.Land, path + OldDeckDepth); y++) {
+				if (RemovePlatform(village, x, y))
+					return true;
+			}
 			if (deck.TileType != TileID.Platforms)
 				return false;
 			if (deck.Slope != route.Slope(i))
@@ -388,23 +449,49 @@ namespace HearthVale.Common.Villages
 				if (at >= 0 && at < route.Path.Length && route.IsBridge(at) && IsFree(at))
 					return at == i;
 			}
-			return x == usual;
+			return x == usual && route.Columns[i].Ours && !HasPlayers(i);
+
+			bool HasPlayers(int at)
+			{
+				for (int y = route.Path[at] + 1; y < route.Columns[at].Land; y++) {
+					if (Main.tile[route.Left + at, y].HasTile && village.IsPlayerPlaced(route.Left + at, y))
+						return true;
+				}
+				return false;
+			}
 
 			bool IsFree(int at)
 			{
-				if (route.Columns[at].Land - route.Path[at] > MaxPost)
+				// Nor can one stand under the trunk of a giant tree, which carries the road there.
+				if (!route.Columns[at].Ours || route.Columns[at].Land - route.Path[at] > MaxPost || Terrain.IsLivingTree(Main.tile[route.Left + at, route.Path[at]]))
 					return false;
-				for (int y = route.Path[at] + 1; y < route.Columns[at].Land; y++) {
-					if (Main.tile[route.Left + at, y].HasTile && village.IsPlayerPlaced(route.Left + at, y))
-						return false;
-				}
-				return true;
+				return !HasPlayers(at);
 			}
+		}
+
+		/// <summary>Takes down what is left above the road of an earlier one that ran higher up.</summary>
+		private static bool ClearOldDeck(VillageState village, int x, int path)
+		{
+			for (int y = path - 1; y > path - OldDeckHeight; y--) {
+				Tile tile = Main.tile[x, y];
+				// Great trees have landings of their own inside.
+				bool isInTree = tile.WallType is WallID.LivingWood or WallID.LivingWoodUnsafe && y < path - 4;
+				if (Terrain.IsGround(tile) || isInTree)
+					return false;
+				if (RemovePlatform(village, x, y))
+					return true;
+				// Lamps stand four high on the road itself.
+				if (y < path - 4 && tile.HasTile && tile.TileType == TileID.WoodenBeam && !village.IsPlayerPlaced(x, y)) {
+					Construction.Dig(village, x, y);
+					return true;
+				}
+			}
+			return false;
 		}
 
 		private static bool RemovePlatform(VillageState village, int x, int y)
 		{
-			if (!Main.tile[x, y].HasTile || Main.tile[x, y].TileType != TileID.Platforms || village.IsPlayerPlaced(x, y))
+			if (!Main.tile[x, y].HasTile || Main.tile[x, y].TileType != TileID.Platforms || village.IsPlayerPlaced(x, y) || Terrain.ObjectAt(x, y - 1) != null)
 				return false;
 			Construction.Dig(village, x, y);
 			return true;

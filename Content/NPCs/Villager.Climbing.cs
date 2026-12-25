@@ -29,17 +29,18 @@ namespace HearthVale.Content.NPCs
 		/// <summary>Index of the next point to reach on the course.</summary>
 		protected int CourseStep => courseStep;
 
-		protected virtual float CourseSpeed => ClimbSpeed;
+		protected virtual float CourseSpeed => IsFollowing ? 4.5f : ClimbSpeed;
 
 		// Set while walking on platforms, whose stairs vanilla villagers tend to drop through.
 		private bool isOnDeck;
 
-		private bool IsOffGround => course != null || shaft != null;
+		private bool IsOffGround => course != null || shaft != null || IsInBed;
 
 		protected void Follow(List<Vector2> way)
 		{
 			course = way;
 			courseStep = 0;
+			IsHalted = false;
 			travelDirection = 0;
 		}
 
@@ -48,7 +49,14 @@ namespace HearthVale.Content.NPCs
 			course = null;
 			shaft = null;
 			floorColumn = null;
+			IsHalted = false;
+			IsInBed = false;
+			wayToBed = null;
 		}
+
+#if DEBUG
+		public void LeaveCourseForTest() => LeaveCourse();
+#endif
 
 		/// <summary>Moves along the course, or hangs on where they are. Runs last each tick so that nothing else moves them.</summary>
 		private void ClimbAlong(bool paused)
@@ -115,8 +123,12 @@ namespace HearthVale.Content.NPCs
 			return true;
 		}
 
+		protected virtual int StepsAbove => 0;
+
 		/// <summary>Goes down to the digging in a quarry. Returns true once there.</summary>
-		private bool ClimbDownTo(Quarry quarry)
+		/// <param name="above">How many steps up from the lowest to stand, so that people working together are not on top of each other.</param>
+		/// <param name="isOnFloor">True if they are wanted out on the causeway rather than on the stairs.</param>
+		private bool ClimbDownTo(Quarry quarry, int above, bool isOnFloor)
 		{
 			if (shaft == null) {
 				shaft = quarry;
@@ -124,10 +136,15 @@ namespace HearthVale.Content.NPCs
 			}
 			if (IsOnCourse)
 				return false;
-			if (shaftStep == quarry.LowestStep)
+			if (!isOnFloor && floorColumn != null && VillageSystem.Village?.Causeway is Causeway causeway) {
+				WalkCauseway(causeway, shaft.FootColumn);
+				return false;
+			}
+			int step = Math.Max(Math.Min(0, quarry.LowestStep), quarry.LowestStep - above);
+			if (shaftStep == step)
 				return true;
-			Follow(quarry.Stairs(shaftStep, quarry.LowestStep));
-			shaftStep = quarry.LowestStep;
+			Follow(quarry.Stairs(shaftStep, step));
+			shaftStep = step;
 			return false;
 		}
 

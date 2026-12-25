@@ -38,6 +38,9 @@ namespace HearthVale.Common.Villages
 		/// <summary>The row of the floor itself in a column.</summary>
 		public int RowAt(int x) => rows[x - left];
 
+		/// <summary>True for the space people need to walk along it.</summary>
+		public bool IsHeadroom(int x, int y) => Covers(x) && y >= RowAt(x) - Headroom && y < RowAt(x);
+
 		public static bool IsRuin(Tile tile) => tile.HasTile && tile.TileType is TileID.ObsidianBrick or TileID.HellstoneBrick;
 
 		private static bool IsRuinWall(Tile tile) => tile.WallType is WallID.ObsidianBrickUnsafe or WallID.HellstoneBrickUnsafe;
@@ -116,17 +119,21 @@ namespace HearthVale.Common.Villages
 		}
 
 		/// <summary>The next column that needs work, going outward from the start on one side and then the other. Null when all is well.</summary>
-		public int? NextColumn(VillageState village)
+		/// <param name="leftFirst">Which side to start with, so that two people can take one each.</param>
+		public int? NextColumn(VillageState village, bool leftFirst = false)
 		{
-			for (int x = Start; x <= Right; x++) {
+			int? right = null, left = null;
+			for (int x = Start; x <= Right && right == null && !(leftFirst && left != null); x++) {
 				if (Work(village, x, apply: false))
-					return x;
+					right = x;
 			}
-			for (int x = Start - 1; x >= Left; x--) {
+			if (right != null && !leftFirst)
+				return right;
+			for (int x = Start - 1; x >= Left && left == null; x--) {
 				if (Work(village, x, apply: false))
-					return x;
+					left = x;
 			}
-			return null;
+			return left ?? right;
 		}
 
 		/// <summary>True once it can be used from end to end, apart from the odd drip of lava still to be mopped up.</summary>
@@ -140,9 +147,9 @@ namespace HearthVale.Common.Villages
 			int row = RowAt(x);
 			bool needed = false;
 
-			for (int y = row - Headroom; y < row; y++) {
+			for (int y = Math.Min(row - Headroom, DoorTop(x)); y < row; y++) {
 				Tile tile = Main.tile[x, y];
-				if (Terrain.IsGround(tile) && CanClear(village, x, y, row)) {
+				if (Terrain.IsGround(tile) && CanClear(village, x, y)) {
 					needed = true;
 					if (apply)
 						Construction.Dig(village, x, y);
@@ -153,14 +160,29 @@ namespace HearthVale.Common.Villages
 						Drain(x, y);
 				}
 			}
-			if (IsWet(x, row - Headroom - 1)) {
+			int above = row - Headroom - 1;
+			Tile ceiling = Main.tile[x, above];
+			// The stairs come down through here.
+			if (IsBesideShaft(village, x) is bool isInside && isInside) {
+				bool isPlug = ceiling.HasTile && ceiling.TileType == TileID.GrayBrick && !village.IsPlayerPlaced(x, above);
+				if (isPlug || IsWet(x, above)) {
+					needed = true;
+					if (apply && isPlug)
+						Construction.Dig(village, x, above);
+					if (apply)
+						Drain(x, above);
+				}
+			}
+			else if (IsWet(x, above) && !village.IsPlayerPlaced(x, above) && (!ceiling.HasTile || Terrain.IsFlimsy(ceiling))) {
 				needed = true;
 				if (apply)
-					Seal(x, row - Headroom - 1);
+					Seal(x, above);
 			}
 
 			Tile floor = Main.tile[x, row];
-			if (!floor.HasTile || Main.tileCut[floor.TileType]) {
+			// Furniture from a ruin is not something to walk on.
+			bool isClutter = floor.HasTile && !Terrain.IsGround(floor) && floor.TileType != TileID.Platforms && !Main.tileContainer[floor.TileType] && !village.IsPlayerPlaced(x, row);
+			if (!floor.HasTile || Terrain.IsFlimsy(floor) || isClutter) {
 				needed = true;
 				if (apply) {
 					if (floor.HasTile)
@@ -168,7 +190,7 @@ namespace HearthVale.Common.Villages
 					Seal(x, row, TileID.ObsidianBrick);
 				}
 			}
-			if (Terrain.IsGround(floor) && !village.IsPlayerPlaced(x, row) && (floor.Slope != SlopeOf(x) || floor.IsHalfBlock)) {
+			if (Terrain.IsGround(floor) && !village.IsPlayerPlaced(x, row) && !village.IsSupport(x, row) && (floor.Slope != SlopeOf(x) || floor.IsHalfBlock)) {
 				needed = true;
 				if (apply)
 					Construction.SetSlope(x, row, SlopeOf(x));
@@ -184,11 +206,32 @@ namespace HearthVale.Common.Villages
 			return lowerLeft == lowerRight ? SlopeType.Solid : lowerRight ? SlopeType.SlopeDownLeft : SlopeType.SlopeDownRight;
 		}
 
-		// The walls of a ruin are opened no higher than a door.
-		private static bool CanClear(VillageState village, int x, int y, int row) =>
-			!village.IsPlayerPlaced(x, y) && !IsBeneathFurniture(x, y) && (IsHellish(Main.tile[x, y]) || IsRuin(Main.tile[x, y]) && y >= row - DoorHeight);
+		/// <summary>True inside a shaft, false in the column on either side of one, and null anywhere else.</summary>
+		private static bool? IsBesideShaft(VillageState village, int x)
+		{
+			foreach (Quarry quarry in village.Quarries) {
+				if (quarry.IsOpening(x))
+					return x >= quarry.Mouth.X && x < quarry.Mouth.X + Quarry.Width;
+			}
+			return null;
+		}
 
-		private static bool IsBeneathFurniture(int x, int y) => Main.tile[x, y - 1].HasTile && Main.tileContainer[Main.tile[x, y - 1].TileType];
+		/// <summary>The top row a wall has to be opened to. People stepping up need room over their heads before they are through.</summary>
+		private int DoorTop(int x)
+		{
+			int row = RowAt(x);
+			for (int side = x - 1; side <= x + 1; side++) {
+				if (Covers(side))
+					row = Math.Min(row, RowAt(side));
+			}
+			return row - DoorHeight;
+		}
+
+		// The walls of a ruin are opened no higher than a door.
+		private bool CanClear(VillageState village, int x, int y) =>
+			!village.IsPlayerPlaced(x, y) && !village.IsSupport(x, y) && (IsHellish(Main.tile[x, y])
+			// Older versions bricked up the sides of the shaft even here.
+			|| Main.tile[x, y].TileType == TileID.GrayBrick && IsBesideShaft(village, x) != null || IsRuin(Main.tile[x, y]) && y >= DoorTop(x));
 
 		private static bool IsHellish(Tile tile) =>
 			Terrain.IsNatural(tile) || tile.TileType is TileID.Ash or TileID.AshGrass or TileID.Hellstone or TileID.Obsidian;
@@ -201,10 +244,15 @@ namespace HearthVale.Common.Villages
 			Construction.Sync(x, y);
 		}
 
-		/// <summary>Bricks up one tile against whatever would flow through it.</summary>
+		/// <summary>Bricks up one tile against whatever would flow through it. Anything that stands there already is only drained.</summary>
 		public static void Seal(int x, int y, ushort type = TileID.GrayBrick)
 		{
-			Main.tile[x, y].LiquidAmount = 0;
+			Tile tile = Main.tile[x, y];
+			if (tile.HasTile && !Terrain.IsFlimsy(tile) && !Terrain.IsGround(tile)) {
+				Drain(x, y);
+				return;
+			}
+			tile.LiquidAmount = 0;
 			WorldGen.PlaceTile(x, y, type, mute: true, forced: true);
 			Construction.Square(x, y);
 			Construction.Sync(x, y);

@@ -34,6 +34,9 @@ namespace HearthVale.Common.Quests
 		/// <summary>Brings it on. Null for the usual way, close to the player.</summary>
 		public Action<Player> Summon { get; init; }
 
+		/// <summary>Only ever appears in its own place, so there is no sense in bringing it on anywhere else.</summary>
+		public bool IsRooted { get; init; }
+
 		public string Name => VillageSystem.Text($"Bosses.{Key}.Name");
 		public string When => VillageSystem.Text($"Bosses.{Key}.When");
 
@@ -56,8 +59,8 @@ namespace HearthVale.Common.Quests
 		/// <summary>Days before the village will go out again.</summary>
 		private const int RestAfterVictory = 2;
 		private const int RestAfterDefeat = 3;
-		private const int KillMemory = 180;
 		private const int GateRange = 60;
+		private const int AltarRange = 20;
 
 		public static readonly IReadOnlyList<Boss> All = new Boss[] {
 			new() { Key = "KingSlime", Types = new int[] { NPCID.KingSlime }, Downed = () => NPC.downedSlimeKing, IsOptional = true,
@@ -82,26 +85,51 @@ namespace HearthVale.Common.Quests
 			new() { Key = "Plantera", Types = new int[] { NPCID.Plantera }, Downed = () => NPC.downedPlantBoss, Gear = 4, Fighters = 3,
 				Conditions = p => p.ZoneJungle && p.Center.Y > Main.rockLayer * 16 && !p.ZoneUnderworldHeight },
 			new() { Key = "Golem", Types = new int[] { NPCID.Golem }, Downed = () => NPC.downedGolemBoss, Gear = 4, Fighters = 3,
-				Conditions = p => p.ZoneLihzhardTemple }
+				Conditions = p => p.ZoneLihzhardTemple && IsByAltar(p), IsRooted = true }
 		};
+
+		private static readonly HashSet<int> Types = All.SelectMany(b => b.Types).ToHashSet();
+
+		/// <summary>The game does not count every part of every boss as one.</summary>
+		public static bool IsBoss(NPC npc) => npc.boss || Types.Contains(npc.type);
+
+		// The game looks for the same corner of the altar, over the same area, to decide where Golem stands.
+		private static bool IsByAltar(Player p)
+		{
+			Point at = p.Center.ToTileCoordinates();
+			for (int x = at.X - AltarRange; x < at.X + AltarRange; x++) {
+				for (int y = at.Y - AltarRange; y < at.Y + AltarRange; y++) {
+					if (WorldGen.InWorld(x, y) && Main.tile[x, y] is { HasTile: true, TileType: TileID.LihzahrdAltar, TileFrameX: 18, TileFrameY: 0 })
+						return true;
+				}
+			}
+			return false;
+		}
 
 		/// <summary>The fight the player called for, while it lasts.</summary>
 		public static Boss Current { get; private set; }
 
 		private static bool isRematch;
-		private static uint? lastKill;
+		// Set when the last part of it dies, rather than going away.
+		private static bool isWon;
 
 		public static void Reset()
 		{
 			Current = null;
-			lastKill = null;
+			isWon = false;
 		}
 
 		/// <summary>Call when any NPC is killed, as opposed to leaving.</summary>
 		public static void OnKilled(NPC npc)
 		{
-			if (Current?.Types.Contains(npc.type) == true)
-				lastKill = Main.GameUpdateCount;
+			if (Current?.Types.Contains(npc.type) != true)
+				return;
+			isWon = true;
+			foreach (NPC other in Main.ActiveNPCs) {
+				// Parts that share its life go with it.
+				if (other.whoAmI != npc.whoAmI && Current.Types.Contains(other.type) && other.realLife != npc.whoAmI)
+					isWon = false;
+			}
 		}
 
 		/// <summary>The causeway comes first, unless this village has nowhere to dig its way down.</summary>
@@ -147,9 +175,9 @@ namespace HearthVale.Common.Quests
 		/// <summary>Everything the village would take on right now.</summary>
 		public static List<Boss> Ready(VillageState village) => Upcoming().Where(b => IsReadyFor(village, b)).ToList();
 
-		/// <summary>Bosses beaten before that the village would face again.</summary>
+		/// <summary>Bosses beaten before that the village would face again, starting with the one fought longest ago.</summary>
 		private static IEnumerable<Boss> Rematches(VillageState village) =>
-			All.Where(b => b.Downed() && b.Exists?.Invoke() != false && IsReadyFor(village, b));
+			All.Where(b => b.Downed() && b.Exists?.Invoke() != false && IsReadyFor(village, b)).OrderBy(b => village.Fought.IndexOf(b.Key));
 
 		/// <summary>Everything the village can be called to fight once it is rested, new challenges first.</summary>
 		public static List<Boss> Willing(VillageState village) => Ready(village).Concat(Rematches(village)).ToList();
@@ -159,8 +187,7 @@ namespace HearthVale.Common.Quests
 		{
 			if (Current is Boss boss && !IsAlive(boss)) {
 				Current = null;
-				// Whatever part of it was left at the end must have been killed, not gone away.
-				if (lastKill is uint kill && Main.GameUpdateCount - kill < KillMemory) {
+				if (isWon) {
 					village.Weary = false;
 					village.RestedOn = village.Day + RestAfterVictory;
 					Reputation.Change(village, isRematch ? RematchStanding : VictoryStanding);
@@ -196,10 +223,11 @@ namespace HearthVale.Common.Quests
 		}
 
 		/// <summary>Starts a fight if the village is ready for a boss that would appear here and now. Returns what to tell the player either way.</summary>
-		public static string Challenge(VillageState village, Player player)
+		/// <param name="mayStart">False to only ask about it.</param>
+		public static string Challenge(VillageState village, Player player, bool mayStart = true)
 		{
 			foreach (NPC npc in Main.ActiveNPCs) {
-				if (npc.boss)
+				if (IsBoss(npc))
 					return VillageSystem.Text("Village.AlreadyFighting");
 			}
 
@@ -209,16 +237,18 @@ namespace HearthVale.Common.Quests
 				return VillageSystem.Text(village.Weary ? "Village.Weary" : "Village.Recovering", village.RestedOn - village.Day);
 
 			List<Boss> ready = Ready(village), willing = Willing(village);
-			if (willing.Find(b => b.Conditions(player)) is Boss boss) {
+			if (mayStart && !player.dead && willing.Find(b => b.Conditions(player)) is Boss boss) {
 				Current = boss;
+				village.Fought.Remove(boss.Key);
+				village.Fought.Add(boss.Key);
 				isRematch = !ready.Contains(boss);
-				lastKill = null;
+				isWon = false;
 				// Counts as lost until it is won, so leaving the world is no way out.
 				village.Weary = true;
 				village.RestedOn = village.Day + RestAfterDefeat;
 				boss.Start(player);
 				// The game gives up if it finds no room for one just out of sight.
-				if (!IsAlive(boss))
+				if (!IsAlive(boss) && !boss.IsRooted)
 					NPC.SpawnBoss((int)player.Center.X + 800, (int)player.Center.Y - 500, boss.Types[0], player.whoAmI);
 				return VillageSystem.Text("Village.ChallengeBegins", boss.Name);
 			}

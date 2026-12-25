@@ -62,9 +62,11 @@ namespace HearthVale.Common.Quests
 			Tell(Errand, ErrandAccepted, ref errandAnnounced);
 		}
 
-		public void NewDay()
+		public void NewDay(VillageState village)
 		{
-			if (ErrandAccepted && --ErrandDaysLeft <= 0) {
+			// The clock stops once there is nothing left to do but hand it in.
+			bool isFinished = !Main.dedServ && ErrandAccepted && IsDone(Errand, village, Main.LocalPlayer);
+			if (ErrandAccepted && !isFinished && --ErrandDaysLeft <= 0) {
 				VillageSystem.Announce("Village.ErrandExpired", Errand.Title);
 				Errand = null;
 				ErrandAccepted = false;
@@ -110,6 +112,8 @@ namespace HearthVale.Common.Quests
 				StoryAccepted = true;
 			}
 			else {
+				// The one on screen, even if a new day has brought another since.
+				Errand = quest;
 				ErrandAccepted = true;
 				ErrandKills = 0;
 				ErrandDaysLeft = ErrandDays;

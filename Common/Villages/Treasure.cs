@@ -15,6 +15,12 @@ namespace HearthVale.Common.Villages
 	{
 		private const int SkywareStyle = 13;
 		private const int LowestIsland = 40;
+		private const int MostDistant = 900;
+		private const int PotReach = 3;
+		private const int TrapReach = 5;
+
+		// Boulders are left where they are, since breaking one sets it rolling. Without its plate it does no harm.
+		private static bool IsTrap(int type) => type is TileID.Traps or TileID.PressurePlates or TileID.LandMine or TileID.Explosives or TileID.GeyserTrap;
 
 		/// <summary>Call every tick. Remembers which chests the player uses.</summary>
 		public static void NoteOpenChests(VillageState village)
@@ -25,9 +31,28 @@ namespace HearthVale.Common.Villages
 			}
 		}
 
+		/// <summary>For a save from before chests were watched: whatever the player has seen may be in use.</summary>
+		public static void NoteKnownChests(VillageState village)
+		{
+			foreach (Chest chest in Main.chest) {
+				if (chest != null && WorldGen.InWorld(chest.x, chest.y, 20) && (Main.dedServ || Main.Map.IsRevealed(chest.x, chest.y)))
+					village.PlayerPlaced.Add(VillageState.Pack(chest.x, chest.y));
+			}
+		}
+
+#if DEBUG
+		public static string Explain(VillageState village, Chest c)
+		{
+			Tile t = Main.tile[c.x, c.y];
+			bool marked = Enumerable.Range(0, 4).Any(i => village.IsPlayerPlaced(c.x + i % 2, c.y + i / 2));
+			return $"{c.x},{c.y} type {t.TileType}/{t.TileFrameX / 36} name '{c.name}' locked {Chest.IsLocked(c.x, c.y)} marked {marked} underground {CavePaths.IsUnderground(new Point(c.x, c.y + 1))} surface {Terrain.FindSurface(c.x, c.y - 79)} free {IsFree(village, c)} items {c.item.Count(i => i != null && !i.IsAir)}";
+		}
+#endif
+
 		private static bool IsFree(VillageState village, Chest chest)
 		{
-			if (chest == null || chest.bankChest || !string.IsNullOrEmpty(chest.name) || !WorldGen.InWorld(chest.x, chest.y, 20))
+			// The village does not see what the player builds further away than this.
+			if (chest == null || Math.Abs(chest.x - village.Hall.Area.Center.X) >= MostDistant || chest.bankChest || !string.IsNullOrEmpty(chest.name) || !WorldGen.InWorld(chest.x, chest.y, 20))
 				return false;
 			Tile tile = Main.tile[chest.x, chest.y];
 			if (!tile.HasTile || !TileID.Sets.BasicChest[tile.TileType] || Chest.IsLocked(chest.x, chest.y) || Main.wallDungeon[tile.WallType])
@@ -65,15 +90,26 @@ namespace HearthVale.Common.Villages
 				item.TurnToAir();
 			}
 
-			(int x, int y) = (chest.x, chest.y);
-			var before = new HashSet<int>();
+			loot.AddRange(Break(village, chest.x, chest.y));
+			return loot;
+		}
+
+		/// <summary>Breaks something, given its top left corner, and gathers up what falls out.</summary>
+		private static List<(int Type, int Stack)> Break(VillageState village, int x, int y)
+		{
+			var loot = new List<(int, int)>();
+			// By object, because a new item does not know its own index until it is first updated.
+			var before = new HashSet<Item>(ReferenceEqualityComparer.Instance);
 			foreach (Item item in Main.ActiveItems)
-				before.Add(item.whoAmI);
+				before.Add(item);
 			WorldGen.KillTile(x, y);
 			if (Main.netMode == NetmodeID.Server)
 				NetMessage.SendTileSquare(-1, x, y, 2, 2);
 			foreach (Item item in Main.ActiveItems) {
-				if (before.Contains(item.whoAmI) || Math.Abs(item.Center.X / 16 - x) > 4 || Math.Abs(item.Center.Y / 16 - y) > 4)
+				if (before.Contains(item) || Math.Abs(item.Center.X / 16 - x) > 4 || Math.Abs(item.Center.Y / 16 - y) > 4)
+					continue;
+				// Hearts and stars are of no use in a pack.
+				if (ItemID.Sets.IsAPickup[item.type])
 					continue;
 				loot.Add((item.type, item.stack));
 				item.TurnToAir();
@@ -82,6 +118,58 @@ namespace HearthVale.Common.Villages
 			if (Main.tile[x, y].HasTile)
 				village.PlayerPlaced.Add(VillageState.Pack(x, y));
 			return loot;
+		}
+
+		/// <summary>Whether someone standing here could get at a chest, with no wall between.</summary>
+		public static bool CanOpen(Point feet, Chest chest) => CavePaths.IsBeside(feet, chest) && CanTouch(feet, chest.x, chest.y);
+
+		/// <summary>The game's line of sight can fail for something right at their feet, so that is looked at first.</summary>
+		private static bool CanTouch(Point feet, int x, int y, int size = 2) =>
+			Enumerable.Range(0, size * size).Any(i => IsAtHand(feet, x + i % size, y + i / size)) || Collision.CanHitLine(new Vector2(feet.X * 16 + 4, feet.Y * 16 - 16), 8, 8, new Vector2(x * 16 + size * 8 - 4, y * 16 + size * 8 - 4), 8, 8);
+
+		/// <summary>Any free chest close to a place, even with something in between.</summary>
+		public static Chest Near(VillageState village, Point feet) =>
+			Main.chest.FirstOrDefault(c => c != null && CavePaths.IsBeside(feet, c) && IsFree(village, c));
+
+		/// <summary>A chest within reach that is free for the taking, or null.</summary>
+		public static Chest Beside(VillageState village, Point feet) =>
+			Main.chest.FirstOrDefault(c => c != null && CavePaths.IsBeside(feet, c) && IsFree(village, c) && CanOpen(feet, c));
+
+		/// <summary>Right beside or beneath someone. The game's line of sight fails in passages one tile wide.</summary>
+		private static bool IsAtHand(Point feet, int x, int y) => Math.Abs(x - feet.X) <= 1 && y >= feet.Y - 2 && y <= feet.Y;
+
+		/// <summary>Breaks a trap, or whatever sets one off, within reach. Returns what is left of it, or null if there was none.</summary>
+		public static List<(int Type, int Stack)> BreakTrap(VillageState village, Point feet)
+		{
+			for (int x = feet.X - TrapReach; x <= feet.X + TrapReach; x++) {
+				for (int y = feet.Y - TrapReach; y <= feet.Y + 1; y++) {
+					Tile tile = Main.tile[x, y];
+					if (!tile.HasTile || !IsTrap(tile.TileType) || village.IsPlayerPlaced(x, y) || village.BuildingAt(x, y) != null || Main.wallDungeon[tile.WallType])
+						continue;
+					// Many are set into the wall, and can only be got at from the open side.
+					bool inReach = new[] { (0, 0), (-1, 0), (1, 0), (0, -1), (0, 1) }.Any(d => !Terrain.IsGround(Main.tile[x + d.Item1, y + d.Item2]) && (IsAtHand(feet, x + d.Item1, y + d.Item2) || CanTouch(feet, x + d.Item1, y + d.Item2, 1)));
+					if (inReach)
+						return Break(village, x, y);
+				}
+			}
+			return null;
+		}
+
+		/// <summary>Smashes a pot within reach, if there is one. Returns what was in it, or null if there was none.</summary>
+		public static List<(int Type, int Stack)> SmashPot(VillageState village, Point feet)
+		{
+			for (int x = feet.X - PotReach; x <= feet.X + PotReach; x++) {
+				for (int y = feet.Y - PotReach; y <= feet.Y + 1; y++) {
+					Tile tile = Main.tile[x, y];
+					if (!tile.HasTile || tile.TileType != TileID.Pots)
+						continue;
+					int left = x - tile.TileFrameX / 18 % 2, top = y - tile.TileFrameY / 18 % 2;
+					bool isPlayers = Enumerable.Range(0, 4).Any(i => village.IsPlayerPlaced(left + i % 2, top + i / 2));
+					if (!isPlayers && village.BuildingAt(left, top) == null && CanTouch(feet, left, top))
+						return Break(village, left, top);
+				}
+			}
+			return null;
 		}
 	}
 

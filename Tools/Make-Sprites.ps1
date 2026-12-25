@@ -283,6 +283,7 @@ $folk = [ordered]@{
 	Guard      = @{ t = 'steel'; p = 'umber'; h = 'brown'; u = 'steel'; b = 'gold'; c = 'blue'; d = 'blue'; s = 'fair'; e = '#3F2A14'; hat = 'helmet' }
 	Adventurer = @{ t = 'leather'; p = 'denim'; h = 'ginger'; u = 'teal'; b = 'gold'; c = 'teal'; s = 'pale'; e = '#2F5A1C'; hat = 'hood' }
 	Priest     = @{ t = 'white'; p = 'umber'; h = 'brown'; u = 'linen'; b = 'gold'; s = 'pale'; e = '#3F2A14'; hat = 'tonsure'; robe = $true }
+	Scholar    = @{ t = 'black'; p = 'umber'; h = 'grey'; u = 'black'; b = 'red'; s = 'pale'; e = '#24407A'; hat = 'cap'; robe = $true }
 }
 $letters = @{ t = 'LtT'; p = '.pP'; h = 'lhH'; u = 'vuU'; b = '.bB'; a = '.aA'; c = '.cC'; d = '.dD'; s = 'qsS' }
 
@@ -328,8 +329,24 @@ function Write-Grid($bmp, $grid, $w, $h, $top, $map, $edge) {
 
 function New-Map { New-Object 'Collections.Generic.Dictionary[char,Drawing.Color]' }
 
+# What changes about everyone's clothes in each later age. Saved as Name_1 and so on, which Villager.Sleep.cs relies on.
+$ageLooks = @{
+	1 = @{ b = 'steel'; p = 'denim'; c = 'leather' }
+	2 = @{ b = 'gold'; p = 'black'; c = 'blue' }
+	3 = @{ b = 'gold'; p = 'white'; c = 'purple' }
+}
+$looks = [ordered]@{}
 foreach ($name in $folk.Keys) {
-	$f = $folk[$name]
+	$looks[$name] = $folk[$name]
+	foreach ($age in 1..3) {
+		$look = $folk[$name].Clone()
+		foreach ($k in $ageLooks[$age].Keys) { $look[$k] = $ageLooks[$age][$k] }
+		$looks["${name}_$age"] = $look
+	}
+}
+
+foreach ($name in $looks.Keys) {
+	$f = $looks[$name]
 	$map = New-Map
 	$edge = New-Object 'Collections.Generic.Dictionary[char,string]'
 	function Add-Ramp([string]$chars, $tones) {

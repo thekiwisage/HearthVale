@@ -20,6 +20,17 @@ namespace HearthVale.Common.Villages
 	/// </summary>
 	public class Blueprint
 	{
+		/// <summary>What each letter of a drawing is made of in one age.</summary>
+		private record Style(ushort Brick, ushort Roof, ushort Timber, ushort Floor, ushort WoodWall, ushort StoneWall);
+
+		// Has to come before the blueprints, which look things up here as they are made.
+		private static readonly Style[] Styles = {
+			new(TileID.GrayBrick, TileID.BorealWood, TileID.WoodBlock, TileID.WoodBlock, WallID.Wood, WallID.GrayBrick),
+			new(TileID.StoneSlab, TileID.RedBrick, TileID.GrayBrick, TileID.StoneSlab, WallID.GrayBrick, WallID.StoneSlab),
+			new(TileID.IronBrick, TileID.BlueDynastyShingles, TileID.StoneSlab, TileID.DynastyWood, WallID.StoneSlab, WallID.IronBrick),
+			new(TileID.MarbleBlock, TileID.RedDynastyShingles, TileID.MarbleBlock, TileID.GoldBrick, WallID.MarbleBlock, WallID.MarbleBlock)
+		};
+
 		public static readonly Blueprint Hall = new("Hall", 0, 0, Profession.Reeve, new[] {
 				"...........RRR...........",
 				".........RRRRRRR.........",
@@ -183,8 +194,45 @@ namespace HearthVale.Common.Villages
 				},
 				new(2, 7, TileID.ClosedDoor), new(12, 7, TileID.ClosedDoor),
 				new(5, 7, TileID.Beds), new(9, 7, TileID.Tables), new(11, 7, TileID.Chairs, -1),
-				new(4, 3, TileID.Banners), new(10, 3, TileID.Banners), new(7, 5, TileID.Torches))
+				new(4, 3, TileID.Banners), new(10, 3, TileID.Banners), new(7, 5, TileID.Torches)),
+
+			new Blueprint("University", 120, 200, Profession.Scholar, new[] {
+					".......RRR.......",
+					".....RRRRRRR.....",
+					"...RRRsssssRRR...",
+					".RRRsssssssssRRR.",
+					"RRBsssssssssssBRR",
+					"..BssgsssssgssB..",
+					"..BsssssssssssB..",
+					"..DsssssssssssD..",
+					"..DsssssssssssD..",
+					"..DsssssssssssD..",
+					"FFFFFFFFFFFFFFFFF"
+				},
+				new(2, 9, TileID.ClosedDoor), new(14, 9, TileID.ClosedDoor),
+				new(4, 9, TileID.Bookcases), new(6, 9, TileID.Chairs, 1), new(8, 9, TileID.Tables), new(11, 9, TileID.Beds),
+				new(6, 2, TileID.Banners), new(10, 2, TileID.Banners), new(4, 5, TileID.Torches), new(12, 5, TileID.Torches))
 		};
+
+		/// <summary>Two rooms for Terraria's own townsfolk, one above the other. Built as they are needed, any number of times.</summary>
+		private static readonly Blueprint Guesthouse = new(Guests.Plan, 80, 30, null, new[] {
+				"......RRR......",
+				"....RRRRRRR....",
+				"..RRRwwwwwRRR..",
+				"RRWwwwwwwwwwWRR",
+				"..WwwgwwwgwwW..",
+				"..WwwwwwwwwwW..",
+				"..WwwwwwwwwwW..",
+				"..WWWWWWWWPPW..",
+				"..WwwgwwwgwwW..",
+				"..DwwwwwwwwwD..",
+				"..DwwwwwwwwwD..",
+				"..DwwwwwwwwwD..",
+				"FFFFFFFFFFFFFFF"
+			},
+			new(2, 11, TileID.ClosedDoor), new(12, 11, TileID.ClosedDoor),
+			new(4, 11, TileID.Beds), new(7, 11, TileID.Chairs, 1), new(8, 11, TileID.WorkBenches), new(7, 9, TileID.Torches),
+			new(3, 6, TileID.WorkBenches), new(5, 6, TileID.Chairs, -1), new(7, 6, TileID.Beds), new(7, 4, TileID.Torches));
 
 		/// <summary>
 		/// Second storeys and cellars, in the order they are added. The ground floor must match the version before it, apart
@@ -269,7 +317,7 @@ namespace HearthVale.Common.Villages
 				new(2, 7, TileID.ClosedDoor), new(12, 7, TileID.ClosedDoor),
 				new(5, 7, TileID.Furnaces), new(7, 7, TileID.Anvils), new(10, 7, TileID.Chairs, -1),
 				new(4, 5, TileID.Torches), new(10, 5, TileID.Torches),
-				new(5, 12, TileID.Beds), new(8, 12, TileID.WorkBenches), new(4, 10, TileID.Torches), new(9, 10, TileID.Torches)),
+				new(5, 12, TileID.Beds), new(9, 12, TileID.Beds), new(4, 10, TileID.Torches), new(9, 10, TileID.Torches)),
 
 			new Blueprint("Farmstead2", 130, 50, Profession.Farmer, new[] {
 					".......RRR.......",
@@ -366,7 +414,7 @@ namespace HearthVale.Common.Villages
 				new(13, 11, TileID.Fireplace), new(17, 11, TileID.Bookcases), new(19, 11, TileID.Chairs, -1),
 				new(5, 8, TileID.Torches), new(12, 8, TileID.Torches), new(19, 8, TileID.Torches),
 				new(7, 4, TileID.Banners), new(17, 4, TileID.Banners),
-				new(5, 16, TileID.Beds), new(10, 16, TileID.Beds), new(16, 16, TileID.Kegs),
+				new(5, 16, TileID.Beds), new(10, 16, TileID.Beds), new(15, 16, TileID.Beds),
 				new(4, 14, TileID.Torches), new(12, 14, TileID.Torches), new(18, 14, TileID.Torches)),
 
 			new Blueprint("Chapel2", 40, 160, null, new[] {
@@ -392,15 +440,55 @@ namespace HearthVale.Common.Villages
 				new(5, 10, TileID.Chairs, 1), new(7, 10, TileID.Chairs, 1), new(10, 10, TileID.Tables), new(12, 10, TileID.Chairs, -1),
 				new(4, 8, TileID.Torches), new(12, 8, TileID.Torches), new(8, 7, TileID.Torches),
 				new(5, 4, TileID.Banners), new(11, 4, TileID.Banners),
-				new(5, 15, TileID.Statues), new(9, 15, TileID.Statues), new(7, 13, TileID.Torches))
+				new(5, 15, TileID.Statues), new(9, 15, TileID.Beds), new(7, 13, TileID.Torches))
 		};
 
-		public static readonly IReadOnlyDictionary<string, Blueprint> All = GrowthOrder.Prepend(Hall).Concat(Enlarged).ToDictionary(b => b.Key);
+		public static readonly IReadOnlyDictionary<string, Blueprint> All = GrowthOrder.Prepend(Hall).Append(Guesthouse).Concat(Enlarged).ToDictionary(b => b.Key);
 
 		/// <summary>Which buildings are enlarged, and to what level, in order.</summary>
 		public static readonly IReadOnlyList<(string Plan, int Level)> Enlargements = Enlarged.Select(b => (b.Key[..^1], b.Key[^1] - '0')).ToArray();
 
-		public static Blueprint Of(string plan, int level) => All[level > 1 ? plan + level : plan];
+
+		private static readonly Dictionary<(string, int), Blueprint> restyled = new();
+		private int style;
+
+		public static Blueprint Of(string plan, int level, int style = 0)
+		{
+			string key = level > 1 ? plan + level : plan;
+			if (style <= 0)
+				return All[key];
+			if (!restyled.TryGetValue((key, style), out Blueprint print)) {
+				print = (Blueprint)All[key].MemberwiseClone();
+				print.style = Math.Min(style, Styles.Length - 1);
+				restyled[(key, style)] = print;
+			}
+			return print;
+		}
+
+		/// <summary>The same building in the materials of an earlier age.</summary>
+		private IEnumerable<Blueprint> Earlier => Enumerable.Range(0, style).Select(s => {
+			var print = (Blueprint)MemberwiseClone();
+			print.style = s;
+			return print;
+		});
+
+		private Blueprint[] earlier;
+
+		/// <summary>True for a block or a wall that an earlier age would have had in this place.</summary>
+		public bool IsOutdated(int x, int y, Tile tile, out bool isWall)
+		{
+			isWall = false;
+			if (style == 0 || IsEarth(x, y))
+				return false;
+			earlier ??= Earlier.ToArray();
+			if (tile.HasTile && TileAt(x, y) is int wanted and >= 0 && tile.TileType != wanted && earlier.Any(e => e.TileAt(x, y) == tile.TileType))
+				return true;
+			isWall = WallAt(x, y) != WallID.None && tile.WallType != WallAt(x, y) && earlier.Any(e => e.WallAt(x, y) == tile.WallType);
+			return isWall;
+		}
+
+		/// <summary>True for what is paid for in stone rather than wood.</summary>
+		public static bool IsStonework(int tile) => tile >= 0 && tile is not (TileID.BorealWood or TileID.WoodBlock or TileID.DynastyWood or TileID.Platforms or TileID.WoodenBeam);
 
 		private readonly string[] rows;
 
@@ -427,7 +515,52 @@ namespace HearthVale.Common.Villages
 			Resident = resident;
 			this.rows = rows;
 			Floor = Array.FindIndex(rows, r => r.StartsWith('F'));
-			Furnishings = furnishings;
+			Furnishings = furnishings.Concat(HatchRopes(furnishings)).ToArray();
+		}
+
+		/// <summary>The row of the highest floor with a hatch in it, or of the ground floor if there is none above.</summary>
+		public int UpperFloor => Enumerable.Range(0, Floor).Where(row => HatchIn(row) >= 0).DefaultIfEmpty(Floor).First();
+
+		/// <summary>The two columns of the hatch in a floor, as the left one, or -1 if it has none.</summary>
+		private int HatchIn(int row) => rows[row].Count(c => c == 'P') == 2 ? rows[row].IndexOf("PP") : -1;
+
+		/// <summary>The left column of the hatch that leads to whatever stands on a floor, or -1 if it is on the ground floor.</summary>
+		public int HatchTo(Furnishing f) => f.Y + 1 == Floor ? -1 : HatchIn(f.Y < Floor ? f.Y + 1 : Floor);
+
+		/// <summary>A rope below each hatch, on whichever side leaves the longer climb clear.</summary>
+		private List<Furnishing> HatchRopes(Furnishing[] furnishings)
+		{
+			var ropes = new List<Furnishing>();
+			for (int row = 0; row < rows.Length; row++) {
+				int hatch = HatchIn(row);
+				if (hatch < 0)
+					continue;
+				int Clear(int x)
+				{
+					int y = row + 1;
+					while (y < rows.Length && TileAt(x, y) < 0 && !furnishings.Any(f => Covers(f, x, y)))
+						y++;
+					return y - row - 1;
+				}
+				int column = Clear(hatch) > Clear(hatch + 1) ? hatch : hatch + 1;
+				for (int i = 1; i <= Clear(column); i++)
+					ropes.Add(new Furnishing(column, row + i, TileID.Rope));
+			}
+			return ropes;
+		}
+
+		/// <summary>Whether a piece of furniture takes up this tile.</summary>
+		public static bool Covers(Furnishing f, int x, int y)
+		{
+			(int left, int right, int height) = f.Tile switch {
+				TileID.Beds => (1, 2, 2),
+				TileID.Tables or TileID.Furnaces or TileID.Fireplace or TileID.Kegs => (1, 1, 2),
+				TileID.Containers or TileID.Anvils => (0, 1, 2),
+				TileID.WorkBenches => (0, 1, 1),
+				TileID.Chairs => (0, 0, 2),
+				_ => (0, 0, 1)
+			};
+			return x >= f.X - left && x <= f.X + right && y <= f.Y && y > f.Y - height;
 		}
 
 		/// <summary>Throws if a drawing is malformed, so a typo fails when the mod loads and not mid-construction.</summary>
@@ -449,9 +582,10 @@ namespace HearthVale.Common.Villages
 
 		/// <summary>Block wanted at this position, or -1 for none.</summary>
 		public int TileAt(int x, int y) => rows[y][x] switch {
-			'B' => TileID.GrayBrick,
-			'R' => TileID.BorealWood,
-			'W' or 'F' => TileID.WoodBlock,
+			'B' => Styles[style].Brick,
+			'R' => Styles[style].Roof,
+			'W' => Styles[style].Timber,
+			'F' => Styles[style].Floor,
 			'P' => TileID.Platforms,
 			'I' => TileID.WoodenBeam,
 			_ => -1
@@ -459,8 +593,8 @@ namespace HearthVale.Common.Villages
 
 		/// <summary>Wall wanted at this position, or 0 for none.</summary>
 		public ushort WallAt(int x, int y) => rows[y][x] switch {
-			'w' => WallID.Wood,
-			's' => WallID.GrayBrick,
+			'w' => Styles[style].WoodWall,
+			's' => Styles[style].StoneWall,
 			'g' => WallID.Glass,
 			_ => WallID.None
 		};

@@ -96,6 +96,8 @@ namespace HearthVale.Content.NPCs
 					swingTimer = 0;
 					Swing(Melee.Item);
 					SoundEngine.PlaySound(SoundID.Item1, NPC.Center);
+					if (!IsOnCourse)
+						patience = 0;
 					foe.SimpleStrikeNPC(ScaledDamage(Melee), direction, knockBack: 5f, noPlayerInteraction: true);
 				}
 				return true;
@@ -118,6 +120,11 @@ namespace HearthVale.Content.NPCs
 			int x = foe.Center.ToTileCoordinates().X;
 			if (Math.Abs(foe.Center.Y - NPC.Center.Y) > MaxClimb || x < village.Left || x > village.Right)
 				return false;
+			// Nor stand for ever under something that will not come down.
+			if (++patience > LongestFight) {
+				patience = -LongestFight;
+				return false;
+			}
 			MoveToward(foe.Center.X, chasing: true);
 			return true;
 		}
@@ -162,7 +169,15 @@ namespace HearthVale.Content.NPCs
 			arrow.noDropItem = true;
 		}
 
-		private static int ScaledDamage(Weapon weapon) => (int)(weapon.Damage * (Main.hardMode ? HardmodeDamage : 1));
+		private int ScaledDamage(Weapon weapon)
+		{
+			float damage = weapon.Damage * (Main.hardMode ? HardmodeDamage : 1);
+			if (VillageSystem.Village is not VillageState village)
+				return (int)damage;
+			if (village.Find(VillagerId) is VillagerRecord record)
+				damage *= 1 + 0.1f * (Wellbeing.LevelOf(record) - 1);
+			return (int)(damage * (1 + 0.05f * village.Age + (village.Knows("Drill") ? 0.2f : 0) + (village.Knows("Steelwork") ? 0.2f : 0)));
+		}
 
 		private int SwingFrame() =>
 			aiming ? AimFrame : FirstSwingFrame + Math.Min(SwingFrames - 1, (int)(SwingProgress * SwingFrames));

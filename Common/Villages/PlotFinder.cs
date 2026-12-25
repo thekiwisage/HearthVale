@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Xna.Framework;
 using Terraria;
@@ -16,10 +17,22 @@ namespace HearthVale.Common.Villages
 		/// <summary>How uneven a plot may be, how much ground is graded on each side, and how much further away an easier plot may be to be chosen instead.</summary>
 		private static readonly (int Range, int Apron, int Detour)[] Terms = { (4, 3, 0), (6, 5, 0), (8, 7, 5), (10, 10, 20), (14, 14, 40), (22, 18, 70), (30, 24, 100) };
 
+		/// <summary>The lie of the land during one search, which looks at each column many times over.</summary>
+		private static readonly Dictionary<int, int> surfaces = new();
+
+		private static int SurfaceAt(VillageState village, int x)
+		{
+			if (!surfaces.TryGetValue(x, out int row))
+				surfaces[x] = row = Terrain.FindSurface(x, village.Hall.GroundY - 60);
+			return row;
+		}
+
 		/// <summary>Picks the plot nearest the hall, going a little further for flat ground. Null if nothing fits.</summary>
-		public static Building TryFind(VillageState village, Blueprint plan)
+		/// <param name="suits">Any further demands on where the middle of the ground floor may be.</param>
+		public static Building TryFind(VillageState village, Blueprint plan, Func<Point, bool> suits = null)
 		{
 			// Look on this side of any lake first, and only bridge it if there is nowhere else.
+			surfaces.Clear();
 			(int Left, int Right) dry = Roads.DryLand(village, WidestPond), all = (village.Left, village.Right);
 			foreach ((int Left, int Right) land in dry == all ? new[] { all } : new[] { dry, all }) {
 				Building best = null;
@@ -28,7 +41,7 @@ namespace HearthVale.Common.Villages
 					for (int distance = 0; distance + detour < least; distance++) {
 						foreach (int side in new[] { -1, 1 }) {
 							int left = village.Hall.Area.Center.X + side * distance - plan.Width / 2;
-							if (left >= land.Left && left + plan.Width <= land.Right && TryPlot(village, plan, left, range, apron) is Building found) {
+							if (left >= land.Left && left + plan.Width <= land.Right && TryPlot(village, plan, left, range, apron, suits) is Building found) {
 								best = found;
 								least = distance + detour;
 								break;
@@ -47,7 +60,7 @@ namespace HearthVale.Common.Villages
 			a.Bottom == b.Bottom ||
 			Math.Abs(a.Bottom - b.Bottom) <= Math.Max(a.Left - b.Right, b.Left - a.Right) - Terrain.Doorstep * 2;
 
-		private static Building TryPlot(VillageState village, Blueprint plan, int left, int range, int apron)
+		private static Building TryPlot(VillageState village, Blueprint plan, int left, int range, int apron, Func<Point, bool> suits)
 		{
 			int first = left - apron, last = left + plan.Width - 1 + apron;
 			if (first < village.Left || last > village.Right)
@@ -59,7 +72,7 @@ namespace HearthVale.Common.Villages
 
 			int[] heights = new int[last - first + 1];
 			for (int i = 0; i < heights.Length; i++) {
-				heights[i] = Terrain.FindSurface(first + i, village.Hall.GroundY - 60);
+				heights[i] = SurfaceAt(village, first + i);
 				if (heights[i] < 0)
 					return null;
 			}
@@ -77,6 +90,9 @@ namespace HearthVale.Common.Villages
 					ground = b.GroundY;
 			}
 			if (Math.Abs(heights[0] - ground) > reach || Math.Abs(heights[^1] - ground) > reach)
+				return null;
+
+			if (suits?.Invoke(new Point(left + plan.Width / 2, ground)) == false)
 				return null;
 
 			// A road must be able to climb from here to every other building.
