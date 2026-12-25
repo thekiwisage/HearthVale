@@ -8,7 +8,8 @@ namespace HearthVale.Common.Villages
 	{
 		private static readonly string[] Names = {
 			"Osbern", "Rainald", "Turold", "Hamon", "Guiscard", "Drogo", "Ansel", "Odo", "Serlo", "Wace",
-			"Hawise", "Emma", "Adela", "Sibylla", "Maude", "Gunnora", "Rohese", "Avice", "Judith", "Aubrey"
+			"Hawise", "Emma", "Adela", "Sibylla", "Maude", "Gunnora", "Rohese", "Avice", "Judith", "Aubrey",
+			"Fulk", "Ivo", "Hugh", "Estrild", "Muriel", "Rogier", "Basilia", "Tancred"
 		};
 
 		/// <summary>Picks a name nobody in the village is using, unless every name is taken.</summary>

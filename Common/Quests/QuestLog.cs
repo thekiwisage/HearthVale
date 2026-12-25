@@ -16,10 +16,16 @@ namespace HearthVale.Common.Quests
 		public int StoryStage;
 		public bool StoryAccepted;
 
+		/// <summary>What the player had given the village when the current story quest came up.</summary>
+		public int GiftsBefore;
+
 		public Quest Errand;
 		public bool ErrandAccepted;
 		public int ErrandKills;
 		public int ErrandDaysLeft;
+
+		// Whether the player has been told each is ready to hand in.
+		private bool storyAnnounced, errandAnnounced;
 
 		public Quest Story => StoryStage < Quest.Story.Count ? Quest.Story[StoryStage] : null;
 
@@ -34,7 +40,27 @@ namespace HearthVale.Common.Quests
 		}
 
 		private bool IsDone(Quest quest, VillageState village, Player player) =>
-			quest != null && quest.Progress(village, player, ErrandKills) >= quest.Required;
+			quest != null && Progress(quest, village, player) >= quest.Required;
+
+		private int Progress(Quest quest, VillageState village, Player player) =>
+			quest.Progress(village, player, ErrandKills, village.Contributed - GiftsBefore);
+
+		/// <summary>Tells the player as soon as something can be handed in.</summary>
+		public void Update(VillageState village)
+		{
+			if (Main.dedServ)
+				return;
+			void Tell(Quest quest, bool accepted, ref bool announced)
+			{
+				bool ready = accepted && IsDone(quest, village, Main.LocalPlayer);
+				// Kills are announced as they are counted.
+				if (ready && !announced && quest.Foe == null)
+					VillageSystem.Announce("Village.ErrandReady", quest.Title);
+				announced = ready;
+			}
+			Tell(Story, StoryAccepted, ref storyAnnounced);
+			Tell(Errand, ErrandAccepted, ref errandAnnounced);
+		}
 
 		public void NewDay()
 		{
@@ -46,7 +72,7 @@ namespace HearthVale.Common.Quests
 			if (!ErrandAccepted) {
 				Quest previous = Errand;
 				var choices = new WeightedRandom<Quest>(Main.rand);
-				foreach (Quest quest in Quest.Errands.Where(q => q != previous))
+				foreach (Quest quest in Quest.Errands.Where(q => q != previous && IsAvailable(q)))
 					choices.Add(quest);
 				Errand = choices.Get();
 			}
@@ -92,12 +118,13 @@ namespace HearthVale.Common.Quests
 
 		private string HandIn(Quest quest, VillageState village, Player player)
 		{
-			quest.Collect(player);
+			quest.Collect(village, player);
 			player.QuickSpawnItem(player.GetSource_GiftOrReward(), ModContent.ItemType<Denier>(), quest.Deniers);
 			Reputation.Change(village, quest.Standing);
 
 			if (quest == Story) {
 				StoryStage++;
+				GiftsBefore = village.Contributed;
 				StoryAccepted = false;
 			}
 			else {
@@ -121,7 +148,7 @@ namespace HearthVale.Common.Quests
 		}
 
 		private string Line(Quest quest, VillageState village, Player player) =>
-			$"{quest.Title}: {quest.Progress(village, player, ErrandKills)}/{quest.Required}";
+			$"{quest.Title}: {Progress(quest, village, player)}/{quest.Required}";
 
 		public void CountKill(NPC npc)
 		{
@@ -129,11 +156,14 @@ namespace HearthVale.Common.Quests
 				VillageSystem.Announce("Village.ErrandReady", Errand.Title);
 		}
 
+		private static bool IsAvailable(Quest quest) => quest.Available?.Invoke() ?? true;
+
 		public bool IsSeeking(string storyKey) => StoryAccepted && Story?.Key == storyKey;
 
 		public TagCompound Save() => new() {
-			["storyStage"] = StoryStage,
+			["story"] = Story?.Key ?? "",
 			["storyAccepted"] = StoryAccepted,
+			["giftsBefore"] = GiftsBefore,
 			["errand"] = Errand?.Key ?? "",
 			["errandAccepted"] = ErrandAccepted,
 			["errandKills"] = ErrandKills,
@@ -143,9 +173,26 @@ namespace HearthVale.Common.Quests
 		public static QuestLog Load(TagCompound tag)
 		{
 			Quest errand = Quest.Errands.FirstOrDefault(q => q.Key == tag.GetString("errand"));
+			if (errand != null && !IsAvailable(errand))
+				errand = null;
+
+			bool accepted = tag.GetBool("storyAccepted");
+			string story = tag.GetString("story");
+			if (!tag.ContainsKey("story")) {
+				// Older saves stored a position in a shorter list. Anyone sent for the seal too early gets the gentler quests first.
+				string[] old = { "FirstRoof", "Seal", "OldKeeper", "Keystone", "DeepFire", "" };
+				story = old[System.Math.Clamp(tag.GetInt("storyStage"), 0, old.Length - 1)];
+				if (story == "Seal" && !NPC.downedBoss1) {
+					story = "Stores";
+					accepted = false;
+				}
+			}
+			int stage = Quest.Story.TakeWhile(q => q.Key != story).Count();
+
 			return new QuestLog {
-				StoryStage = tag.GetInt("storyStage"),
-				StoryAccepted = tag.GetBool("storyAccepted"),
+				StoryStage = stage,
+				StoryAccepted = accepted,
+				GiftsBefore = tag.GetInt("giftsBefore"),
 				Errand = errand,
 				ErrandAccepted = errand != null && tag.GetBool("errandAccepted"),
 				ErrandKills = tag.GetInt("errandKills"),

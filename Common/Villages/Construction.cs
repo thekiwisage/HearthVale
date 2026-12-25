@@ -21,18 +21,25 @@ namespace HearthVale.Common.Villages
 		private const int GiveUpAfter = 100;
 		private const int MasonPatience = 1800;
 		private const int ClaimGrowth = 15;
-		private const int MaxClaimHalfWidth = 380;
+		private const int MaxClaimHalfWidth = 500;
 
 		/// <summary>True while the village itself is changing tiles, so its own work is not mistaken for vandalism.</summary>
 		public static bool Working { get; private set; }
 
-		private static double clock, planningClock, repairClock;
+		private const int TicksPerDecoration = 60;
+		private const int DecorationInterval = 1800;
+		/// <summary>Hollows beside a building deeper than this are left for a bridge.</summary>
+		private const int MaxApronFill = 3;
+
+		private static double clock, planningClock, repairClock, decorClock;
 		private static int blockedSteps, waited;
+		private static bool roadsNeeded = true;
 
 		public static void Reset()
 		{
-			clock = planningClock = repairClock = 0;
+			clock = planningClock = repairClock = decorClock = 0;
 			blockedSteps = waited = 0;
+			roadsNeeded = true;
 		}
 
 		/// <summary>Call every tick of daylight. <paramref name="rate"/> is how many ticks of game time have passed.</summary>
@@ -44,14 +51,27 @@ namespace HearthVale.Common.Villages
 
 			Building site = village.Site;
 			if (site == null) {
+				// Make sure people can get about before building anything else.
+				if (roadsNeeded) {
+					clock += rate;
+					for (int i = 0; clock >= TicksPerStep && i < 10 && roadsNeeded; i++) {
+						clock -= TicksPerStep;
+						roadsNeeded = Roads.Grade(village);
+					}
+					return;
+				}
 				planningClock += rate;
 				if (planningClock >= PlanningInterval) {
 					planningClock = 0;
 					TryBreakGround(village);
 				}
+				decorClock += rate;
+				if (decorClock >= TicksPerDecoration)
+					decorClock = Decor.Step(village) ? 0 : TicksPerDecoration - DecorationInterval;
 				repairClock += rate;
 				if (repairClock >= RepairInterval) {
 					repairClock = 0;
+					roadsNeeded = true;
 					Repair(village);
 				}
 				return;
@@ -93,6 +113,15 @@ namespace HearthVale.Common.Villages
 
 		private static void TryBreakGround(VillageState village)
 		{
+			while (village.NextToGrow is Building building) {
+				Blueprint plan = village.NextPlan;
+				if (village[Good.Wood] < plan.Wood || village[Good.Stone] < plan.Stone)
+					return;
+				if (TryEnlarge(village, building, plan))
+					return;
+				building.CannotGrow = true;
+			}
+
 			foreach (Blueprint plan in village.UnbuiltPlans) {
 				if (village[Good.Wood] < plan.Wood || village[Good.Stone] < plan.Stone)
 					return;
@@ -109,12 +138,41 @@ namespace HearthVale.Common.Villages
 			}
 		}
 
+		/// <summary>Starts adding a storey or a cellar, if nothing is in the way above or below.</summary>
+		private static bool TryEnlarge(VillageState village, Building building, Blueprint plan)
+		{
+			int added = plan.Floor - building.Blueprint.Floor;
+			for (int x = building.Area.Left; x < building.Area.Right; x++) {
+				for (int y = building.Area.Top - added - 1; added > 0 && y < building.Area.Top; y++) {
+					if (Main.tile[x, y].HasTile && !CanRemove(village, x, y) || village.IsPlayerPlaced(x, y))
+						return false;
+				}
+				for (int row = building.Blueprint.Height; row + added < plan.Height; row++) {
+					int y = building.Position.Y + row;
+					Tile tile = Main.tile[x, y];
+					if (plan.IsEarth(x - building.Area.Left, row + added))
+						continue;
+					if (tile.LiquidAmount > 0 || tile.HasTile && !CanExcavate(village, x, y) || village.IsPlayerPlaced(x, y) || village.QuarryAt(new Vector2(x * 16 + 8, y * 16)) != null)
+						return false;
+				}
+			}
+			village[Good.Wood] -= plan.Wood;
+			village[Good.Stone] -= plan.Stone;
+			building.Level++;
+			building.Position.Y -= added;
+			building.Complete = false;
+			blockedSteps = waited = 0;
+			VillageSystem.Announce(added > 0 ? "Village.Enlarging" : "Village.Excavating", VillageSystem.BuildingName(building.Plan));
+			return true;
+		}
+
 		private static void BreakGround(VillageState village, Building site)
 		{
 			village.NoRoom = false;
 			village[Good.Wood] -= site.Blueprint.Wood;
 			village[Good.Stone] -= site.Blueprint.Stone;
 			village.Buildings.Add(site);
+			Decor.Clear(village, site);
 			blockedSteps = waited = 0;
 			VillageSystem.Announce("Village.Started", VillageSystem.BuildingName(site.Plan));
 		}
@@ -122,10 +180,18 @@ namespace HearthVale.Common.Villages
 		private static void Finish(VillageState village, Building site)
 		{
 			site.Complete = true;
+			roadsNeeded = true;
 			blockedSteps = 0;
-			VillagerRecord resident = village.Settle(site.Blueprint.Resident, village.Buildings.IndexOf(site));
 			GrowClaim(village);
-			VillageSystem.Announce("Village.Finished", VillageSystem.BuildingName(site.Plan), resident.Name, VillageSystem.ProfessionName(resident.Profession));
+			if (site.Blueprint.Resident is not Profession profession) {
+				VillageSystem.Announce("Village.FinishedEmpty", VillageSystem.BuildingName(site.Blueprint.Key));
+				return;
+			}
+			VillagerRecord resident = village.Settle(profession, village.Buildings.IndexOf(site));
+			// Set land aside for digging before other buildings take it.
+			if (profession == Profession.Quarrier && Quarry.TryFind(village, site.Area.Center.X, resident.Id) is Quarry quarry)
+				village.Quarries.Add(quarry);
+			VillageSystem.Announce("Village.Finished", VillageSystem.BuildingName(site.Blueprint.Key), resident.Name, VillageSystem.ProfessionName(resident.Profession));
 		}
 
 		/// <summary>Extends the village's land, but never past the spawn point. Returns false once it cannot grow.</summary>
@@ -163,7 +229,7 @@ namespace HearthVale.Common.Villages
 		{
 			Working = true;
 			try {
-				Outcome levelled = Level(village, site);
+				Outcome levelled = site.Before == null ? Level(village, site) : Outcome.Done;
 				return levelled == Outcome.Done ? Build(village, site, repairing: false) : levelled;
 			}
 			finally {
@@ -176,7 +242,7 @@ namespace HearthVale.Common.Villages
 		{
 			var area = site.Area;
 			int ground = site.GroundY;
-			(ushort top, ushort fill) = Terrain.SoilLike(Main.tile[area.Center.X, ground + 1]);
+			(ushort top, ushort fill) = Terrain.SoilAt(area.Center.X, ground + 1);
 
 			for (int x = area.Left - site.Apron; x < area.Right + site.Apron; x++) {
 				bool onPlot = x >= area.Left && x < area.Right;
@@ -195,7 +261,7 @@ namespace HearthVale.Common.Villages
 				int solid = fillFrom;
 				while (solid < fillFrom + 14 && !Terrain.IsGround(Main.tile[x, solid]))
 					solid++;
-				if (solid == fillFrom)
+				if (solid == fillFrom || !onPlot && solid - fillFrom > MaxApronFill)
 					continue;
 
 				// Raise a hollow from its floor upward, or bridge one that is too deep to fill.
@@ -205,10 +271,8 @@ namespace HearthVale.Common.Villages
 						continue;
 					Remove(village, x, target);
 				}
-				if (WorldGen.PlaceTile(x, target, target == fillFrom ? top : fill, mute: true, forced: true)) {
-					Sync(x, target);
+				if (PlaceSoil(x, target, target == fillFrom ? top : fill, fill))
 					return Outcome.Worked;
-				}
 			}
 			return Outcome.Done;
 		}
@@ -216,20 +280,25 @@ namespace HearthVale.Common.Villages
 		/// <summary>Places or clears the next piece of a building: blocks from the floor up, then walls, then furniture.</summary>
 		private static Outcome Build(VillageState village, Building building, bool repairing)
 		{
-			Blueprint plan = building.Blueprint;
-			int attempts = 0;
+			Blueprint plan = building.Blueprint, before = building.Before;
+			int attempts = 0, added = before == null ? 0 : plan.Floor - before.Floor;
 
 			for (int row = plan.Height - 1; row >= 0; row--) {
 				for (int column = 0; column < plan.Width; column++) {
 					int x = building.Position.X + column, y = building.Position.Y + row;
 					int wanted = plan.TileAt(column, row);
 					Tile tile = Main.tile[x, y];
+					if (plan.IsEarth(column, row))
+						continue;
 
 					if (tile.HasTile) {
-						if (tile.TileType != wanted && !repairing && Terrain.IsNatural(tile) && CanRemove(village, x, y)) {
+						bool isOldRoof = before != null && row >= added && row - added < before.Height && before.TileAt(column, row - added) == tile.TileType && !village.IsPlayerPlaced(x, y);
+						if (tile.TileType != wanted && !repairing && (isOldRoof || CanRemove(village, x, y) || row > plan.Floor && CanExcavate(village, x, y))) {
 							Remove(village, x, y);
 							return Outcome.Worked;
 						}
+						if (tile.TileType == wanted)
+							Square(x, y);
 						continue;
 					}
 					if (wanted < 0 || repairing && !Pay(village, wanted == TileID.GrayBrick))
@@ -239,6 +308,7 @@ namespace HearthVale.Common.Villages
 					// Fails while someone is standing in the way, so move on and come back to it.
 					WorldGen.PlaceTile(x, y, wanted);
 					if (Main.tile[x, y].HasTile) {
+						Square(x, y);
 						Sync(x, y);
 						return Outcome.Worked;
 					}
@@ -251,11 +321,15 @@ namespace HearthVale.Common.Villages
 				for (int column = 0; column < plan.Width; column++) {
 					int x = building.Position.X + column, y = building.Position.Y + row;
 					ushort wanted = plan.WallAt(column, row);
-					if (wanted == WallID.None || Main.tile[x, y].WallType != WallID.None)
+					ushort wall = Main.tile[x, y].WallType;
+					// Bare earth behind a cellar is covered over too.
+					bool isFree = wall is WallID.None or WallID.WoodenFence || row > plan.Floor && wall != wanted && !village.IsPlayerPlaced(x, y);
+					if (wanted == WallID.None || !isFree)
 						continue;
 					if (repairing && !Pay(village, wanted == WallID.GrayBrick))
 						continue;
 
+					Main.tile[x, y].WallType = WallID.None;
 					WorldGen.PlaceWall(x, y, wanted);
 					Sync(x, y);
 					return Outcome.Worked;
@@ -265,6 +339,7 @@ namespace HearthVale.Common.Villages
 			foreach (Furnishing f in plan.Furnishings) {
 				if (Blueprint.IsFurnished(building, f))
 					continue;
+				ShooCritters(building.Position.X + f.X, building.Position.Y + f.Y);
 				if (Blueprint.Furnish(building, f)) {
 					Sync(building.Position.X + f.X, building.Position.Y + f.Y);
 					return Outcome.Worked;
@@ -272,6 +347,44 @@ namespace HearthVale.Common.Villages
 				attempts++;
 			}
 			return attempts > 0 ? Outcome.Blocked : Outcome.Done;
+		}
+
+		/// <summary>A block can inherit the slope of the ground it replaced, and doors will not hang from a sloped one.</summary>
+		public static void Square(int x, int y)
+		{
+			Tile tile = Main.tile[x, y];
+			if (tile.Slope != SlopeType.Solid || tile.IsHalfBlock)
+				SetSlope(x, y, SlopeType.Solid);
+		}
+
+		/// <summary>Hammers a block or platform into shape. Sloped platforms make stairs.</summary>
+		public static void SetSlope(int x, int y, SlopeType slope)
+		{
+			Tile tile = Main.tile[x, y];
+			tile.IsHalfBlock = false;
+			tile.Slope = slope;
+			WorldGen.SquareTileFrame(x, y);
+			Sync(x, y);
+		}
+
+		/// <summary>Places a platform, torch, beam or the like, clearing any flowers in the way. Returns whether it is there afterwards.</summary>
+		public static bool PlaceFitting(int x, int y, ushort type)
+		{
+			Tile tile = Main.tile[x, y];
+			Working = true;
+			try {
+				if (tile.HasTile && Main.tileCut[tile.TileType])
+					WorldGen.KillTile(x, y, noItem: true);
+				if (!tile.HasTile) {
+					WorldGen.PlaceTile(x, y, type, mute: true);
+					Square(x, y);
+				}
+			}
+			finally {
+				Working = false;
+			}
+			Sync(x, y);
+			return tile.HasTile && tile.TileType == type;
 		}
 
 		/// <summary>Lifts small animals out of the way. Digging often turns up worms, and one lying still would leave a hole in the floor.</summary>
@@ -298,6 +411,41 @@ namespace HearthVale.Common.Villages
 		private static bool CanRemove(VillageState village, int x, int y) =>
 			Terrain.IsNatural(Main.tile[x, y]) && !village.IsPlayerPlaced(x, y);
 
+		private static bool CanExcavate(VillageState village, int x, int y) =>
+			CanRemove(village, x, y) || Ores.ItemFor(Main.tile[x, y].TileType) != 0 && !village.IsPlayerPlaced(x, y);
+
+		/// <summary>Digs out one block without leaving an item behind.</summary>
+		public static void Dig(VillageState village, int x, int y)
+		{
+			Working = true;
+			try {
+				Remove(village, x, y);
+			}
+			finally {
+				Working = false;
+			}
+		}
+
+		/// <summary>Lays one block of ground, in keeping with the soil beneath.</summary>
+		public static bool PlaceSoil(int x, int y, bool isTop)
+		{
+			(ushort top, ushort fill) = Terrain.SoilAt(x, y + 1);
+			return PlaceSoil(x, y, isTop ? top : fill, fill);
+		}
+
+		// The game refuses to place grass where there is no soil yet, so lay the soil and then turn it.
+		private static bool PlaceSoil(int x, int y, ushort type, ushort fill)
+		{
+			if (!WorldGen.PlaceTile(x, y, fill, mute: true, forced: true))
+				return false;
+			Main.tile[x, y].TileType = type;
+			Main.tile[x, y].LiquidAmount = 0;
+			Square(x, y);
+			WorldGen.SquareTileFrame(x, y);
+			Sync(x, y);
+			return true;
+		}
+
 		private static void Remove(VillageState village, int x, int y)
 		{
 			// Fell a tree from its base so that none of it is left floating, and keep the timber.
@@ -315,7 +463,7 @@ namespace HearthVale.Common.Villages
 			Sync(x, y);
 		}
 
-		private static void Sync(int x, int y)
+		public static void Sync(int x, int y)
 		{
 			if (Main.netMode == NetmodeID.Server)
 				NetMessage.SendTileSquare(-1, x - 2, y - 2, 5, 5);

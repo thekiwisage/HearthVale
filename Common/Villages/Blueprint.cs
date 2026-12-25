@@ -10,10 +10,11 @@ namespace HearthVale.Common.Villages
 	/// Furniture position within a blueprint. X and Y are the tile Terraria's placement code expects.
 	/// Direction matters only for chairs: -1 faces left, 1 faces right.
 	/// </summary>
-	public readonly record struct Furnishing(int X, int Y, ushort Tile, int Direction = 0);
+	public readonly record struct Furnishing(int X, int Y, ushort Tile, int Direction = 0, int Style = 0);
 
 	/// <summary>
-	/// A building drawn as text, one character per tile. The last row is the floor and sits level with the ground.
+	/// A building drawn as text, one character per tile. The floor is the row that starts with F, level with the ground.
+	/// Any rows below it are a cellar, where . means earth to be left alone.
 	/// B stone brick, R roof, W timber, F floor, P platform, I beam, w wood wall, s stone wall, g window, D doorway, . open air.
 	/// Villagers walk through buildings to get around, so every one needs a way through at ground level.
 	/// </summary>
@@ -41,7 +42,7 @@ namespace HearthVale.Common.Villages
 			new(5, 8, TileID.Torches), new(12, 8, TileID.Torches), new(19, 8, TileID.Torches),
 			new(7, 4, TileID.Banners), new(17, 4, TileID.Banners));
 
-		/// <summary>Everything the village builds after the hall, in order. Each building brings one resident.</summary>
+		/// <summary>Everything the village builds after the hall, in order. Most bring a resident.</summary>
 		public static readonly IReadOnlyList<Blueprint> GrowthOrder = new[] {
 			new Blueprint("Cottage", 60, 20, Profession.Woodcutter, new[] {
 					".....RRR.....",
@@ -56,6 +57,21 @@ namespace HearthVale.Common.Villages
 				},
 				new(2, 7, TileID.ClosedDoor), new(10, 7, TileID.ClosedDoor),
 				new(5, 7, TileID.Beds), new(8, 7, TileID.Chairs, -1), new(4, 5, TileID.Torches)),
+
+			new Blueprint(Storehouse.Plan, 70, 20, null, new[] {
+					"......RRRRR......",
+					"...RRRRRRRRRRR...",
+					".RRRwwwwwwwwwRRR.",
+					"RRBwwwwwwwwwwwBRR",
+					"..BwwwwwwwwwwwB..",
+					"..DwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwD..",
+					"FFFFFFFFFFFFFFFFF"
+				},
+				new(2, 7, TileID.ClosedDoor), new(14, 7, TileID.ClosedDoor),
+				new(4, 7, TileID.Containers), new(8, 7, TileID.Containers, Style: 5), new(11, 7, TileID.Containers, Style: 5),
+				new(4, 4, TileID.Torches), new(12, 4, TileID.Torches)),
 
 			new Blueprint("Lodge", 40, 80, Profession.Quarrier, new[] {
 					"..B.B.B.B.B.B..",
@@ -152,28 +168,265 @@ namespace HearthVale.Common.Villages
 				new(2, 10, TileID.ClosedDoor), new(14, 10, TileID.ClosedDoor),
 				new(5, 10, TileID.Chairs, 1), new(7, 10, TileID.Chairs, 1), new(10, 10, TileID.Tables), new(12, 10, TileID.Chairs, -1),
 				new(4, 8, TileID.Torches), new(12, 8, TileID.Torches), new(8, 7, TileID.Torches),
-				new(5, 4, TileID.Banners), new(11, 4, TileID.Banners))
+				new(5, 4, TileID.Banners), new(11, 4, TileID.Banners)),
+
+			new Blueprint("Guildhall", 100, 90, Profession.Adventurer, new[] {
+					"......RRR......",
+					"....RRRRRRR....",
+					"..RRRwwwwwRRR..",
+					"RRBwwwwwwwwwBRR",
+					"..BwwgwwwgwwB..",
+					"..DwwwwwwwwwD..",
+					"..DwwwwwwwwwD..",
+					"..DwwwwwwwwwD..",
+					"FFFFFFFFFFFFFFF"
+				},
+				new(2, 7, TileID.ClosedDoor), new(12, 7, TileID.ClosedDoor),
+				new(5, 7, TileID.Beds), new(9, 7, TileID.Tables), new(11, 7, TileID.Chairs, -1),
+				new(4, 3, TileID.Banners), new(10, 3, TileID.Banners), new(7, 5, TileID.Torches))
 		};
 
-		public static readonly IReadOnlyDictionary<string, Blueprint> All = GrowthOrder.Prepend(Hall).ToDictionary(b => b.Key);
+		/// <summary>
+		/// Second storeys and cellars, in the order they are added. The ground floor must match the version before it, apart
+		/// from hatches in the floor, because people go on living and storing things there while the work is done.
+		/// Hatches are two wide, since players do not fit through one.
+		/// </summary>
+		private static readonly IReadOnlyList<Blueprint> Enlarged = new[] {
+			new Blueprint("Cottage2", 90, 50, Profession.Adventurer, new[] {
+					".....RRR.....",
+					"...RRRwRRR...",
+					".RRRwwwwwRRR.",
+					"RRWwwwwwwwWRR",
+					"..WwgwwwgwW..",
+					"..WwwwwwwwW..",
+					"..WwwwwwwwW..",
+					"..WWWWWWPPW..",
+					"..WwwgggwwW..",
+					"..DwwwwwwwD..",
+					"..DwwwwwwwD..",
+					"..DwwwwwwwD..",
+					"FFFFFFFFFFFFF"
+				},
+				new(2, 11, TileID.ClosedDoor), new(10, 11, TileID.ClosedDoor),
+				new(5, 11, TileID.Beds), new(8, 11, TileID.Chairs, -1), new(4, 9, TileID.Torches),
+				new(5, 6, TileID.Beds), new(6, 4, TileID.Torches)),
+
+			new Blueprint("Storehouse2", 120, 60, null, new[] {
+					"......RRRRR......",
+					"...RRRRRRRRRRR...",
+					".RRRwwwwwwwwwRRR.",
+					"RRBwwwwwwwwwwwBRR",
+					"..BwwwgwwwgwwwB..",
+					"..BwwwwwwwwwwwB..",
+					"..BwwwwwwwwwwwB..",
+					"..BFFFFPPFFFFFB..",
+					"..BwwwwwwwwwwwB..",
+					"..DwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwD..",
+					"FFFFFFFFFFFFFFFFF"
+				},
+				new(2, 11, TileID.ClosedDoor), new(14, 11, TileID.ClosedDoor),
+				new(4, 11, TileID.Containers), new(8, 11, TileID.Containers, Style: 5), new(11, 11, TileID.Containers, Style: 5),
+				new(4, 8, TileID.Torches), new(12, 8, TileID.Torches),
+				new(4, 6, TileID.Containers, Style: 5), new(10, 6, TileID.Containers, Style: 5), new(8, 4, TileID.Torches)),
+
+			new Blueprint("Lodge2", 50, 120, Profession.Quarrier, new[] {
+					"..B.B.B.B.B.B..",
+					"..BBBBBBBBBBB..",
+					"..BsssssssssB..",
+					"..BssgsssgssB..",
+					"..BsssssssssB..",
+					"..BBBBBBPPBBB..",
+					"..BsssssssssB..",
+					"..BssgsssgssB..",
+					"..DsssssssssD..",
+					"..DsssssssssD..",
+					"..DsssssssssD..",
+					"FFFFFFFFFFFFFFF"
+				},
+				new(2, 10, TileID.ClosedDoor), new(12, 10, TileID.ClosedDoor),
+				new(5, 10, TileID.Furnaces), new(8, 10, TileID.WorkBenches), new(10, 10, TileID.Chairs, -1),
+				new(4, 8, TileID.Torches), new(10, 8, TileID.Torches),
+				new(5, 4, TileID.Beds), new(7, 2, TileID.Torches)),
+
+			new Blueprint("Smithy2", 40, 120, Profession.Guard, new[] {
+					"......RRR......",
+					"....RRRRRRR....",
+					"..RRRsssssRRR..",
+					"RRBsssssssssBRR",
+					"..BssgsssgssB..",
+					"..DsssssssssD..",
+					"..DsssssssssD..",
+					"..DsssssssssD..",
+					"FFFFFFFFFFPPFFF",
+					"..BsssssssssB..",
+					"..BsssssssssB..",
+					"..BsssssssssB..",
+					"..BsssssssssB..",
+					"..BBBBBBBBBBB.."
+				},
+				new(2, 7, TileID.ClosedDoor), new(12, 7, TileID.ClosedDoor),
+				new(5, 7, TileID.Furnaces), new(7, 7, TileID.Anvils), new(10, 7, TileID.Chairs, -1),
+				new(4, 5, TileID.Torches), new(10, 5, TileID.Torches),
+				new(5, 12, TileID.Beds), new(8, 12, TileID.WorkBenches), new(4, 10, TileID.Torches), new(9, 10, TileID.Torches)),
+
+			new Blueprint("Farmstead2", 130, 50, Profession.Farmer, new[] {
+					".......RRR.......",
+					".....RRRRRRR.....",
+					"...RRRwwwwwRRR...",
+					".RRRwwwwwwwwwRRR.",
+					"RRWwwwwwwwwwwwWRR",
+					"..WwwgwwwwwgwwW..",
+					"..WwwwwwwwwwwwW..",
+					"..WwwwwwwwwwwwW..",
+					"..WWWWWWPPWWWWW..",
+					"..WwwgwwwwwgwwW..",
+					"..DwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwD..",
+					"FFFFFFFFFFFFFFFFF"
+				},
+				new(2, 12, TileID.ClosedDoor), new(14, 12, TileID.ClosedDoor),
+				new(5, 12, TileID.Beds), new(8, 12, TileID.Chairs, 1), new(10, 12, TileID.Tables),
+				new(4, 10, TileID.Torches), new(12, 10, TileID.Torches),
+				new(5, 7, TileID.Beds), new(11, 7, TileID.Beds), new(8, 5, TileID.Torches)),
+
+			new Blueprint("Guildhall2", 60, 110, Profession.Adventurer, new[] {
+					"......RRR......",
+					"....RRRRRRR....",
+					"..RRRwwwwwRRR..",
+					"RRBwwwwwwwwwBRR",
+					"..BwwgwwwgwwB..",
+					"..DwwwwwwwwwD..",
+					"..DwwwwwwwwwD..",
+					"..DwwwwwwwwwD..",
+					"FFFFFFFFFFPPFFF",
+					"..BsssssssssB..",
+					"..BsssssssssB..",
+					"..BsssssssssB..",
+					"..BsssssssssB..",
+					"..BBBBBBBBBBB.."
+				},
+				new(2, 7, TileID.ClosedDoor), new(12, 7, TileID.ClosedDoor),
+				new(5, 7, TileID.Beds), new(9, 7, TileID.Tables), new(11, 7, TileID.Chairs, -1),
+				new(4, 3, TileID.Banners), new(10, 3, TileID.Banners), new(7, 5, TileID.Torches),
+				new(5, 12, TileID.Beds), new(9, 12, TileID.Beds), new(7, 10, TileID.Torches)),
+
+			new Blueprint("Storehouse3", 60, 160, null, new[] {
+					"......RRRRR......",
+					"...RRRRRRRRRRR...",
+					".RRRwwwwwwwwwRRR.",
+					"RRBwwwwwwwwwwwBRR",
+					"..BwwwgwwwgwwwB..",
+					"..BwwwwwwwwwwwB..",
+					"..BwwwwwwwwwwwB..",
+					"..BFFFFPPFFFFFB..",
+					"..BwwwwwwwwwwwB..",
+					"..DwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwD..",
+					"FFFFFFPPFFFFFFFFF",
+					"..BsssssssssssB..",
+					"..BsssssssssssB..",
+					"..BsssssssssssB..",
+					"..BsssssssssssB..",
+					"..BBBBBBBBBBBBB.."
+				},
+				new(2, 11, TileID.ClosedDoor), new(14, 11, TileID.ClosedDoor),
+				new(4, 11, TileID.Containers), new(8, 11, TileID.Containers, Style: 5), new(11, 11, TileID.Containers, Style: 5),
+				new(4, 8, TileID.Torches), new(12, 8, TileID.Torches),
+				new(4, 6, TileID.Containers, Style: 5), new(10, 6, TileID.Containers, Style: 5), new(8, 4, TileID.Torches),
+				new(4, 16, TileID.Containers, Style: 5), new(9, 16, TileID.Containers, Style: 5), new(12, 16, TileID.Containers, Style: 5),
+				new(4, 14, TileID.Torches), new(12, 14, TileID.Torches)),
+
+			new Blueprint("Hall2", 60, 140, Profession.Woodcutter, new[] {
+					"...........RRR...........",
+					".........RRRRRRR.........",
+					".......RRRwwwwwRRR.......",
+					".....RRRwwwwwwwwwRRR.....",
+					"...RRRwwwwwwwwwwwwwRRR...",
+					".RRRwwwwwwwwwwwwwwwwwRRR.",
+					"RRBwwwwwwwwwwwwwwwwwwwBRR",
+					"..BwwwwwggwwwwwggwwwwwB..",
+					"..BwwwwwggwwwwwggwwwwwB..",
+					"..DwwwwwwwwwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwwwwwwwwwD..",
+					"..DwwwwwwwwwwwwwwwwwwwD..",
+					"FFFFFFFFFFFFFFFFFFFFPPFFF",
+					"..BsssssssssssssssssssB..",
+					"..BsssssssssssssssssssB..",
+					"..BsssssssssssssssssssB..",
+					"..BsssssssssssssssssssB..",
+					"..BBBBBBBBBBBBBBBBBBBBB.."
+				},
+				new(2, 11, TileID.ClosedDoor), new(22, 11, TileID.ClosedDoor),
+				new(4, 11, TileID.WorkBenches), new(6, 11, TileID.Anvils),
+				new(9, 11, TileID.Tables), new(11, 11, TileID.Chairs, -1),
+				new(13, 11, TileID.Fireplace), new(17, 11, TileID.Bookcases), new(19, 11, TileID.Chairs, -1),
+				new(5, 8, TileID.Torches), new(12, 8, TileID.Torches), new(19, 8, TileID.Torches),
+				new(7, 4, TileID.Banners), new(17, 4, TileID.Banners),
+				new(5, 16, TileID.Beds), new(10, 16, TileID.Beds), new(16, 16, TileID.Kegs),
+				new(4, 14, TileID.Torches), new(12, 14, TileID.Torches), new(18, 14, TileID.Torches)),
+
+			new Blueprint("Chapel2", 40, 160, null, new[] {
+					"........B........",
+					".......BBB.......",
+					".....BBBsBBB.....",
+					"...BBBsssssBBB...",
+					"..BBsssssssssBB..",
+					"..BsssssssssssB..",
+					"..BsgsgsssgsgsB..",
+					"..BsgsgsssgsgsB..",
+					"..DsssssssssssD..",
+					"..DsssssssssssD..",
+					"..DsssssssssssD..",
+					"FFFFFFFFFFFFPPFFF",
+					"..BsssssssssssB..",
+					"..BsssssssssssB..",
+					"..BsssssssssssB..",
+					"..BsssssssssssB..",
+					"..BBBBBBBBBBBBB.."
+				},
+				new(2, 10, TileID.ClosedDoor), new(14, 10, TileID.ClosedDoor),
+				new(5, 10, TileID.Chairs, 1), new(7, 10, TileID.Chairs, 1), new(10, 10, TileID.Tables), new(12, 10, TileID.Chairs, -1),
+				new(4, 8, TileID.Torches), new(12, 8, TileID.Torches), new(8, 7, TileID.Torches),
+				new(5, 4, TileID.Banners), new(11, 4, TileID.Banners),
+				new(5, 15, TileID.Statues), new(9, 15, TileID.Statues), new(7, 13, TileID.Torches))
+		};
+
+		public static readonly IReadOnlyDictionary<string, Blueprint> All = GrowthOrder.Prepend(Hall).Concat(Enlarged).ToDictionary(b => b.Key);
+
+		/// <summary>Which buildings are enlarged, and to what level, in order.</summary>
+		public static readonly IReadOnlyList<(string Plan, int Level)> Enlargements = Enlarged.Select(b => (b.Key[..^1], b.Key[^1] - '0')).ToArray();
+
+		public static Blueprint Of(string plan, int level) => All[level > 1 ? plan + level : plan];
 
 		private readonly string[] rows;
 
 		public string Key { get; }
 		public int Wood { get; }
 		public int Stone { get; }
-		public Profession Resident { get; }
+		/// <summary>Who moves in when it is finished, if anyone.</summary>
+		public Profession? Resident { get; }
 		public IReadOnlyList<Furnishing> Furnishings { get; }
 		public int Width => rows[0].Length;
 		public int Height => rows.Length;
 
-		private Blueprint(string key, int wood, int stone, Profession resident, string[] rows, params Furnishing[] furnishings)
+		/// <summary>The row of the ground floor. Those after it are the cellar.</summary>
+		public int Floor { get; }
+
+		/// <summary>True for earth around a cellar, which is no part of the building.</summary>
+		public bool IsEarth(int x, int y) => y > Floor && rows[y][x] == '.';
+
+		private Blueprint(string key, int wood, int stone, Profession? resident, string[] rows, params Furnishing[] furnishings)
 		{
 			Key = key;
 			Wood = wood;
 			Stone = stone;
 			Resident = resident;
 			this.rows = rows;
+			Floor = Array.FindIndex(rows, r => r.StartsWith('F'));
 			Furnishings = furnishings;
 		}
 
@@ -221,6 +474,10 @@ namespace HearthVale.Common.Villages
 		public static bool Furnish(Building building, Furnishing f)
 		{
 			int x = building.Position.X + f.X, y = building.Position.Y + f.Y;
+			if (f.Tile == TileID.Containers) {
+				WorldGen.PlaceChest(x, y, f.Tile, style: f.Style);
+				return IsFurnished(building, f);
+			}
 			// PlaceTile handles doors and torches, but for some furniture (the fireplace) it
 			// reports success without placing anything, so look at the tile itself.
 			if (f.Direction == 0)

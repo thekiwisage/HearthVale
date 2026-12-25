@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HearthVale.Common.Quests;
 using HearthVale.Content.NPCs;
 using Microsoft.Xna.Framework;
 using Terraria;
@@ -32,6 +33,7 @@ namespace HearthVale.Common.Villages
 			checkTimer = 0;
 			Construction.Reset();
 			Economy.Reset();
+			BossHunt.Reset();
 		}
 
 		public override void SaveWorldData(TagCompound tag)
@@ -79,6 +81,9 @@ namespace HearthVale.Common.Villages
 			if (checkTimer-- <= 0) {
 				checkTimer = 60;
 				SpawnMissingVillagers();
+				Storehouse.Update(Village);
+				Village.Quests.Update(Village);
+				BossHunt.Update(Village);
 			}
 		}
 

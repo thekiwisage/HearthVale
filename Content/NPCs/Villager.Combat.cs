@@ -28,7 +28,10 @@ namespace HearthVale.Content.NPCs
 		// The near fist in each swing frame, in art pixels from the frame's top left. Set by Tools/Make-Sprites.ps1.
 		private static readonly Vector2[] Fists = { new(13.5f, 9), new(5.5f, 15), new(6, 19) };
 
+		private const int LongestFight = 600;
+
 		private int cooldown;
+		private int patience;
 		private int swingTimer;
 		private int swingLength;
 		private int heldItem;
@@ -66,9 +69,22 @@ namespace HearthVale.Content.NPCs
 			if (cooldown > 0)
 				cooldown--;
 
-			NPC foe = FindFoe();
-			if (foe == null)
+			// Do not let something that cannot be beaten hold up a journey for good.
+			if (patience < 0) {
+				patience++;
 				return false;
+			}
+			if (IsTrailing(KeepUpDistance))
+				return false;
+			NPC foe = FindFoe();
+			if (foe == null) {
+				patience = 0;
+				return false;
+			}
+			if (IsOnCourse && ++patience > LongestFight) {
+				patience = -LongestFight;
+				return false;
+			}
 
 			int direction = foe.Center.X > NPC.Center.X ? 1 : -1;
 			float distance = NPC.Distance(foe.Hitbox.ClosestPointInRect(NPC.Center));
@@ -86,15 +102,19 @@ namespace HearthVale.Content.NPCs
 			}
 
 			if (Bow is Weapon bow) {
-				Stand(direction);
+				bool isMoving = IsTrailing(FollowDistance);
+				if (!isMoving)
+					Stand(direction);
 				if (cooldown == 0) {
 					cooldown = bow.Delay;
 					Shoot(bow, foe, distance);
 				}
-				return true;
+				return !isMoving;
 			}
 
 			// Defend the village, but do not get drawn away from it.
+			if (IsOffGround)
+				return false;
 			int x = foe.Center.ToTileCoordinates().X;
 			if (Math.Abs(foe.Center.Y - NPC.Center.Y) > MaxClimb || x < village.Left || x > village.Right)
 				return false;
@@ -150,8 +170,10 @@ namespace HearthVale.Content.NPCs
 
 		public override void PostDraw(SpriteBatch spriteBatch, Vector2 screenPos, Color drawColor)
 		{
-			if (swingTimer <= 0 || heldItem <= 0)
+			if (swingTimer <= 0 || heldItem <= 0) {
+				DrawLoad(spriteBatch, screenPos, drawColor);
 				return;
+			}
 
 			Main.instance.LoadItem(heldItem);
 			Texture2D texture = TextureAssets.Item[heldItem].Value;
@@ -172,6 +194,19 @@ namespace HearthVale.Content.NPCs
 			var grip = new Vector2(facing == 1 ? 4 : texture.Width - 4, texture.Height - 4);
 			spriteBatch.Draw(texture, hand, null, drawColor, rotation, grip, NPC.scale,
 				facing == 1 ? SpriteEffects.None : SpriteEffects.FlipHorizontally, 0f);
+		}
+
+		private void DrawLoad(SpriteBatch spriteBatch, Vector2 screenPos, Color drawColor)
+		{
+			int item = CarriedItem;
+			if (item == 0)
+				return;
+			Main.instance.LoadItem(item);
+			Texture2D texture = TextureAssets.Item[item].Value;
+			// Food art is a stack of frames, of which the first is the whole item.
+			Rectangle frame = Main.itemAnimations[item]?.GetFrame(texture) ?? texture.Bounds;
+			var chest = new Vector2(NPC.Center.X + 12 * NPC.spriteDirection, NPC.Bottom.Y - 18 + NPC.gfxOffY) - screenPos;
+			spriteBatch.Draw(texture, chest, frame, drawColor, 0f, frame.Size() / 2, NPC.scale, SpriteEffects.None, 0f);
 		}
 	}
 }

@@ -1,3 +1,5 @@
+using HearthVale.Common.Quests;
+using HearthVale.Common.Villages;
 using Terraria;
 using Terraria.GameContent.UI;
 using Terraria.ID;
@@ -63,6 +65,27 @@ namespace HearthVale.Content.Items
 		}
 
 		public override void UpdateAccessory(Player player, bool hideVisual) => player.noKnockback = true;
+	}
+
+	/// <summary>Calls the village to fight the boss it has prepared for, wherever the player is.</summary>
+	public class WarHorn : ModItem
+	{
+		public override void SetDefaults()
+		{
+			Item.width = 32;
+			Item.height = 24;
+			Item.useStyle = ItemUseStyleID.HoldUp;
+			Item.useTime = Item.useAnimation = 45;
+			Item.UseSound = SoundID.Roar with { Volume = 0.5f, Pitch = 0.6f };
+			Item.rare = ItemRarityID.Orange;
+		}
+
+		public override bool? UseItem(Player player)
+		{
+			if (player.whoAmI == Main.myPlayer && player.ItemAnimationJustStarted)
+				Main.NewText(VillageSystem.Village is VillageState village ? BossHunt.Challenge(village, player) : VillageSystem.Text("Village.HornUnheard"));
+			return true;
+		}
 	}
 
 	/// <summary>Story relics. They only drop while the reeve is looking for them.</summary>

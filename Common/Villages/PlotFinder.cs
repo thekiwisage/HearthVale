@@ -10,21 +10,42 @@ namespace HearthVale.Common.Villages
 	public static class PlotFinder
 	{
 		public const int SpawnClearance = 25;
+		private const int WidestPond = 12;
+		private const int NeighbourDistance = 14;
 
-		/// <summary>Picks the plot nearest the hall, preferring flat ground. Null if nothing fits.</summary>
+		/// <summary>How uneven a plot may be, how much ground is graded on each side, and how much further away an easier plot may be to be chosen instead.</summary>
+		private static readonly (int Range, int Apron, int Detour)[] Terms = { (4, 3, 0), (6, 5, 0), (8, 7, 5), (10, 10, 20), (14, 14, 40), (22, 18, 70), (30, 24, 100) };
+
+		/// <summary>Picks the plot nearest the hall, going a little further for flat ground. Null if nothing fits.</summary>
 		public static Building TryFind(VillageState village, Blueprint plan)
 		{
-			foreach ((int range, int apron) in new[] { (4, 7), (8, 10), (14, 14), (22, 18) }) {
-				for (int distance = 0; distance <= village.Right - village.Left; distance++) {
-					foreach (int side in new[] { -1, 1 }) {
-						int left = village.Hall.Area.Center.X + side * distance - plan.Width / 2;
-						if (TryPlot(village, plan, left, range, apron) is Building found)
-							return found;
+			// Look on this side of any lake first, and only bridge it if there is nowhere else.
+			(int Left, int Right) dry = Roads.DryLand(village, WidestPond), all = (village.Left, village.Right);
+			foreach ((int Left, int Right) land in dry == all ? new[] { all } : new[] { dry, all }) {
+				Building best = null;
+				int least = village.Right - village.Left;
+				foreach ((int range, int apron, int detour) in Terms) {
+					for (int distance = 0; distance + detour < least; distance++) {
+						foreach (int side in new[] { -1, 1 }) {
+							int left = village.Hall.Area.Center.X + side * distance - plan.Width / 2;
+							if (left >= land.Left && left + plan.Width <= land.Right && TryPlot(village, plan, left, range, apron) is Building found) {
+								best = found;
+								least = distance + detour;
+								break;
+							}
+						}
 					}
 				}
+				if (best != null)
+					return best;
 			}
 			return null;
 		}
+
+		/// <summary>Whether a road between the floors of two places, rising at most one tile per column, has room to meet both.</summary>
+		public static bool IsRoadPossible(Rectangle a, Rectangle b) =>
+			a.Bottom == b.Bottom ||
+			Math.Abs(a.Bottom - b.Bottom) <= Math.Max(a.Left - b.Right, b.Left - a.Right) - Terrain.Doorstep * 2;
 
 		private static Building TryPlot(VillageState village, Blueprint plan, int left, int range, int apron)
 		{
@@ -50,7 +71,19 @@ namespace HearthVale.Common.Villages
 			// Beyond the doorstep the apron slopes one tile per column, so its ends must be within reach of the floor.
 			int reach = apron - Terrain.Doorstep;
 			int ground = plot[plot.Length / 2];
+			// Close neighbours share a floor level.
+			foreach (Building b in village.Buildings) {
+				if (first - b.Area.Right < NeighbourDistance && b.Area.Left - last < NeighbourDistance && b.GroundY >= plot[0] - 1 && b.GroundY <= plot[^1] + 1)
+					ground = b.GroundY;
+			}
 			if (Math.Abs(heights[0] - ground) > reach || Math.Abs(heights[^1] - ground) > reach)
+				return null;
+
+			// A road must be able to climb from here to every other building.
+			var floor = new Rectangle(left, ground, plan.Width, 1);
+			if (!village.Buildings.Select(b => b.Area).Concat(village.Quarries.Select(q => q.Opening)).All(a => IsRoadPossible(a, floor)))
+				return null;
+			if (village.Quarries.Any(q => q.Undermines(first, last)))
 				return null;
 
 			int top = ground - plan.Height + 1;
@@ -59,8 +92,8 @@ namespace HearthVale.Common.Villages
 					Tile tile = Main.tile[x, y];
 					bool aboveGround = y < heights[x - first];
 					if (tile.LiquidAmount > 0
-						|| tile.HasTile && !Terrain.IsNatural(tile)
-						|| aboveGround && tile.WallType != WallID.None
+						|| tile.HasTile && !Terrain.IsNatural(tile) && !Decor.IsOurs(tile)
+						|| aboveGround && tile.WallType is not (WallID.None or WallID.WoodenFence)
 						|| village.IsPlayerPlaced(x, y))
 						return null;
 				}

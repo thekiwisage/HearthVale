@@ -19,7 +19,8 @@ namespace HearthVale.Common.Villages
 		Merchant,
 		Blacksmith,
 		Guard,
-		Priest
+		Priest,
+		Adventurer
 	}
 
 	public enum Good
@@ -66,8 +67,26 @@ namespace HearthVale.Common.Villages
 		public int Apron;
 		public bool Complete;
 
-		public Blueprint Blueprint => Blueprint.All[Plan];
-		public Rectangle Area => new(Position.X, Position.Y, Blueprint.Width, Blueprint.Height);
+		/// <summary>1 as first built, more once enlarged. Goes up when the work starts.</summary>
+		public int Level = 1;
+
+		/// <summary>Set when there is no room to enlarge it. Not saved, so it is tried again later.</summary>
+		public bool CannotGrow;
+
+		/// <summary>People go on using a building while it is being enlarged.</summary>
+		public bool IsUsable => Complete || Level > 1;
+
+		public Blueprint Blueprint => Blueprint.Of(Plan, Level);
+
+		/// <summary>What it looked like before the work now going on, or null if it is new or finished.</summary>
+		public Blueprint Before => !Complete && Level > 1 ? Blueprint.Of(Plan, Level - 1) : null;
+
+		/// <summary>The part above ground, down to and including the floor.</summary>
+		public Rectangle Area => new(Position.X, Position.Y, Blueprint.Width, Blueprint.Floor + 1);
+
+		/// <summary>All of it, with any cellar.</summary>
+		public Rectangle Whole => new(Position.X, Position.Y, Blueprint.Width, Blueprint.Height);
+
 		public int GroundY => Area.Bottom - 1;
 
 		public TagCompound Save() => new() {
@@ -75,14 +94,16 @@ namespace HearthVale.Common.Villages
 			["x"] = Position.X,
 			["y"] = Position.Y,
 			["apron"] = Apron,
-			["complete"] = Complete
+			["complete"] = Complete,
+			["level"] = Level
 		};
 
 		public static Building Load(TagCompound tag) => new() {
 			Plan = tag.GetString("plan"),
 			Position = new Point(tag.GetInt("x"), tag.GetInt("y")),
 			Apron = tag.GetInt("apron"),
-			Complete = tag.GetBool("complete")
+			Complete = tag.GetBool("complete"),
+			Level = Math.Max(1, tag.GetInt("level"))
 		};
 	}
 
@@ -93,7 +114,7 @@ namespace HearthVale.Common.Villages
 	/// </summary>
 	public class VillageState
 	{
-		private const int SaveVersion = 2;
+		private const int SaveVersion = 5;
 
 		/// <summary>First and last columns of the land the village claims.</summary>
 		public int Left;
@@ -103,6 +124,32 @@ namespace HearthVale.Common.Villages
 		public List<Building> Buildings = new();
 		public List<VillagerRecord> Villagers = new();
 		public int[] Stock = StartingStock();
+		public List<Quarry> Quarries = new();
+
+		/// <summary>The floor through the underworld. Null until a shaft gets that far down.</summary>
+		public Causeway Causeway;
+
+		/// <summary>Set once the player has been told that it is finished.</summary>
+		public bool CausewayOpened;
+
+		/// <summary>Bosses the village has said it is ready for. See BossHunt for the keys.</summary>
+		public List<string> Heralded = new();
+
+		/// <summary>What the storehouse chests held when last checked. Any difference is the player's doing. Null for an old save that did not say.</summary>
+		public Dictionary<int, int> Shelved = new();
+
+		/// <summary>What the player has stored there and not taken back, and the most they have been thanked for. See Storehouse for the keys.</summary>
+		public Dictionary<int, int> Credit = new();
+		public Dictionary<int, int> Thanked = new();
+
+		/// <summary>Wood and stone the player has ever provided.</summary>
+		public int Contributed;
+
+		/// <summary>Ore ever brought home, which decides how well the adventurers are equipped.</summary>
+		public int Ore;
+
+		/// <summary>Where adventurers have been lately, so that they look somewhere new.</summary>
+		public List<Point> Explored = new();
 
 		/// <summary>How the village regards the player, from -100 to 100.</summary>
 		public int Standing;
@@ -120,7 +167,29 @@ namespace HearthVale.Common.Villages
 		public int Population => Villagers.Count(v => v.Alive);
 
 		/// <summary>The next building the village wants, or null once everything is built.</summary>
-		public Blueprint NextPlan => UnbuiltPlans.FirstOrDefault();
+		public Blueprint NextPlan => NextToGrow is Building building ? Blueprint.Of(building.Plan, building.Level + 1) : UnbuiltPlans.FirstOrDefault();
+
+		/// <summary>The building to enlarge next. Null while there are more pressing things to build. Growing up and down comes before spreading out.</summary>
+		public Building NextToGrow
+		{
+			get {
+				int grown = Buildings.Sum(b => b.Level - 1);
+				if (Buildings.Count < FirstGrowthAt + (NoRoom ? 0 : grown) && UnbuiltPlans.Any())
+					return null;
+				return Blueprint.Enlargements.Select(e => Buildings.Find(b => b.Plan == e.Plan && b.Complete && b.Level == e.Level - 1 && !b.CannotGrow)).FirstOrDefault(b => b != null);
+			}
+		}
+
+		/// <summary>How much of each good there is room for.</summary>
+		public int Room => Storehouse.Find(this) is not Building store ? 200 : store.Level switch { 1 => 600, 2 => 1500, _ => 4000 };
+
+		private const int FirstGrowthAt = 4;
+		private const int MostStock = 9999;
+
+		/// <summary>How well equipped the adventurers are, from 0 to 4.</summary>
+		public int Gear => OreForGear.Count(needed => Ore >= needed);
+
+		private static readonly int[] OreForGear = { 30, 100, 220, 400 };
 
 		public IEnumerable<Blueprint> UnbuiltPlans => Blueprint.GrowthOrder.Where(p => Buildings.All(b => b.Plan != p.Key));
 
@@ -129,8 +198,11 @@ namespace HearthVale.Common.Villages
 		public int this[Good good]
 		{
 			get => Stock[(int)good];
-			set => Stock[(int)good] = Math.Clamp(value, 0, 999);
+			set => Stock[(int)good] = Math.Clamp(value, 0, MostStock);
 		}
+
+		/// <summary>Adds what the villagers bring in, up to what there is room for.</summary>
+		public void Gather(Good good, int count) => this[good] += Math.Clamp(Room - this[good], 0, Math.Max(0, count));
 
 		public VillagerRecord Find(int id) => Villagers.FirstOrDefault(v => v.Id == id);
 
@@ -153,24 +225,48 @@ namespace HearthVale.Common.Villages
 				Settle(Profession.Guard, 0);
 		}
 
+		/// <summary>The quarry someone is down in, or null.</summary>
+		public Quarry QuarryAt(Vector2 feet) => Quarries.FirstOrDefault(q => q.Contains(feet));
+
 		public static int Pack(int x, int y) => x + y * Main.maxTilesX;
 
 		public bool IsPlayerPlaced(int x, int y) => PlayerPlaced.Contains(Pack(x, y));
 
-		public Building BuildingAt(int x, int y) => Buildings.FirstOrDefault(b => b.Area.Contains(x, y));
+		public Building BuildingAt(int x, int y) => Buildings.FirstOrDefault(b => b.Whole.Contains(x, y) && !b.Blueprint.IsEarth(x - b.Position.X, y - b.Position.Y));
 
-		public TagCompound Save() => new() {
+		public TagCompound Save()
+		{
+			TagCompound tag = SaveBasics();
+			if (Causeway != null)
+				tag["causeway"] = Causeway.Save();
+			return tag;
+		}
+
+		private TagCompound SaveBasics() => new() {
 			["version"] = SaveVersion,
+			["heralded"] = Heralded.ToList(),
+			["causewayOpened"] = CausewayOpened,
 			["left"] = Left,
 			["right"] = Right,
 			["buildings"] = Buildings.Select(b => b.Save()).ToList(),
 			["villagers"] = Villagers.Select(v => v.Save()).ToList(),
 			["stock"] = Stock,
+			["quarries"] = Quarries.Select(q => q.Save()).ToList(),
+			["shelved"] = Tally(Shelved ?? new()),
+			["credit"] = Tally(Credit),
+			["thanked"] = Tally(Thanked),
+			["contributed"] = Contributed,
+			["ore"] = Ore,
+			["explored"] = Explored.SelectMany(p => new[] { p.X, p.Y }).ToArray(),
 			["standing"] = Standing,
 			["day"] = Day,
 			["quests"] = Quests.Save(),
 			["playerPlaced"] = PlayerPlaced.ToArray()
 		};
+
+		private static int[] Tally(Dictionary<int, int> counts) => counts.Where(p => p.Value != 0).SelectMany(p => new[] { p.Key, p.Value }).ToArray();
+
+		private static Dictionary<int, int> LoadTally(int[] pairs) => pairs.Chunk(2).ToDictionary(p => p[0], p => p[1]);
 
 		public static VillageState Load(TagCompound tag)
 		{
@@ -194,10 +290,21 @@ namespace HearthVale.Common.Villages
 			village.Buildings = tag.GetList<TagCompound>("buildings").Select(Building.Load).ToList();
 			int[] stock = tag.GetIntArray("stock");
 			Array.Copy(stock, village.Stock, Math.Min(stock.Length, village.Stock.Length));
+			village.Quarries = tag.GetList<TagCompound>("quarries").Select(Quarry.Load).Where(q => q != null).ToList();
+			village.Shelved = tag.GetInt("version") < 4 ? null : LoadTally(tag.GetIntArray("shelved"));
+			village.Credit = LoadTally(tag.GetIntArray("credit"));
+			village.Thanked = LoadTally(tag.GetIntArray("thanked"));
+			village.Contributed = tag.GetInt("contributed");
+			village.Ore = tag.GetInt("ore");
+			village.Explored = tag.GetIntArray("explored").Chunk(2).Select(p => new Point(p[0], p[1])).ToList();
 			village.Standing = tag.GetInt("standing");
 			village.Day = tag.GetInt("day");
 			village.Quests = QuestLog.Load(tag.GetCompound("quests"));
 			village.PlayerPlaced = new HashSet<int>(tag.GetIntArray("playerPlaced"));
+			if (tag.ContainsKey("causeway"))
+				village.Causeway = Causeway.Load(tag.GetCompound("causeway"));
+			village.CausewayOpened = tag.GetBool("causewayOpened");
+			village.Heralded = tag.GetList<string>("heralded").ToList();
 			village.EnsureGuard();
 			return village;
 		}

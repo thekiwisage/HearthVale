@@ -29,25 +29,43 @@ namespace HearthVale.Common.Villages
 		/// <summary>Units the village gathers in a full working day.</summary>
 		public static double DailyYield(VillageState village, Good good)
 		{
-			int Workers(Profession p) => village.Villagers.Count(v => v.Alive && v.Profession == p);
-
-			// Everyone pitches in a little; specialists do most of the work.
-			double yield = good switch {
-				Good.Wood => 20 + 60 * Workers(Profession.Woodcutter),
-				Good.Stone => 15 + 55 * Workers(Profession.Quarrier),
-				_ => 24 * Workers(Profession.Farmer)
-			};
+			double yield = SharedYield(good) + SpecialistYield(village, good);
 			return village[Good.Food] == 0 && good != Good.Food ? yield / 2 : yield;
 		}
 
+		/// <summary>What everyone brings in between them on top of their own work.</summary>
+		private static double SharedYield(Good good) => good switch {
+			Good.Wood => 20,
+			Good.Stone => 15,
+			_ => 0
+		};
+
+		/// <summary>Roughly what the woodcutter, quarrier and farmers manage in a day.</summary>
+		private static double SpecialistYield(VillageState village, Good good)
+		{
+			int Workers(Profession p) => village.Villagers.Count(v => v.Alive && v.Profession == p);
+
+			return good switch {
+				Good.Wood => 80 * Workers(Profession.Woodcutter),
+				Good.Stone => 60 * Workers(Profession.Quarrier),
+				_ => 30 * Workers(Profession.Farmer)
+			};
+		}
+
+		/// <summary>
+		/// Specialists carry in what they gather themselves (see Villager.Work.cs). They cannot walk any faster while
+		/// the player sleeps, so their share of any skipped time is added here.
+		/// </summary>
 		public static void Work(VillageState village, double ticks)
 		{
+			double hunger = village[Good.Food] == 0 ? 0.5 : 1;
 			foreach (Good good in Enum.GetValues<Good>()) {
 				ref double partial = ref Partial[(int)good];
-				partial += DailyYield(village, good) * ticks / WorkdayTicks;
+				double yield = SharedYield(good) * ticks + SpecialistYield(village, good) * (ticks - 1);
+				partial += yield * (good == Good.Food ? 1 : hunger) / WorkdayTicks;
 				int whole = (int)partial;
 				partial -= whole;
-				village[good] += whole;
+				village.Gather(good, whole);
 			}
 		}
 
@@ -65,7 +83,10 @@ namespace HearthVale.Common.Villages
 			return Math.Max(0, target - village[good]);
 		}
 
-		private static Good? GoodFor(Item item)
+		/// <summary>A meal feeds the village as well as five units of raw crop.</summary>
+		public static int UnitsPerItem(Good good) => good == Good.Food ? 5 : 1;
+
+		public static Good? GoodFor(Item item)
 		{
 			if (RecipeGroup.recipeGroups[RecipeGroupID.Wood].ContainsItem(item.type))
 				return Good.Wood;
@@ -85,8 +106,7 @@ namespace HearthVale.Common.Villages
 				if (item.IsAir || item.favorited || GoodFor(item) is not Good good)
 					continue;
 
-				// A meal feeds the village as well as five units of raw crop.
-				int unit = good == Good.Food ? 5 : 1;
+				int unit = UnitsPerItem(good);
 				int count = Math.Min(item.stack, (Wanted(village, good) + unit - 1) / unit);
 				if (count <= 0)
 					continue;
@@ -105,11 +125,19 @@ namespace HearthVale.Common.Villages
 			int pay = Math.Max(1, total / GoodsPerDenier);
 			player.QuickSpawnItem(player.GetSource_GiftOrReward(), ModContent.ItemType<Denier>(), pay);
 
-			soldTowardsStanding += total;
+			foreach (Good good in Enum.GetValues<Good>())
+				Thank(village, good, bought[(int)good]);
+			return VillageSystem.Text("Village.Sold", bought[0], bought[1], bought[2], pay);
+		}
+
+		/// <summary>Credits the player with goods they have provided.</summary>
+		public static void Thank(VillageState village, Good good, int goods)
+		{
+			if (good != Good.Food)
+				village.Contributed += goods;
+			soldTowardsStanding += goods;
 			Reputation.Change(village, soldTowardsStanding / GoodsPerStanding);
 			soldTowardsStanding %= GoodsPerStanding;
-
-			return VillageSystem.Text("Village.Sold", bought[0], bought[1], bought[2], pay);
 		}
 
 		public static string Needs(VillageState village)

@@ -9,7 +9,7 @@ namespace HearthVale.Common.Villages
 	/// <summary>Remembers what the player builds, notices when they damage the village, and keeps vanilla townsfolk out of its houses.</summary>
 	public class VillageProtection : ModSystem
 	{
-		private const int TrackingRange = 420;
+		private const int TrackingRange = 900;
 		private const int VandalismPenalty = 2;
 
 		private static uint lastPenalty;
@@ -33,7 +33,7 @@ namespace HearthVale.Common.Villages
 		public static void OnPlayerPlaced(int x, int y)
 		{
 			VillageState village = VillageSystem.Village;
-			if (village != null && Math.Abs(x - village.Hall.Area.Center.X) < TrackingRange && y < Main.worldSurface)
+			if (village != null && Math.Abs(x - village.Hall.Area.Center.X) < TrackingRange)
 				village.PlayerPlaced.Add(VillageState.Pack(x, y));
 		}
 

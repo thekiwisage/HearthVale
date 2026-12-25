@@ -281,6 +281,7 @@ $folk = [ordered]@{
 	Merchant   = @{ t = 'blue'; p = 'linen'; h = 'blond'; u = 'purple'; b = 'gold'; s = 'pale'; e = '#24407A'; hat = 'floppy' }
 	Blacksmith = @{ t = 'white'; p = 'umber'; h = 'umber'; u = 'leather'; b = 'leather'; a = 'leather'; s = 'fair'; e = '#24407A'; hat = 'band'; bare = $true }
 	Guard      = @{ t = 'steel'; p = 'umber'; h = 'brown'; u = 'steel'; b = 'gold'; c = 'blue'; d = 'blue'; s = 'fair'; e = '#3F2A14'; hat = 'helmet' }
+	Adventurer = @{ t = 'leather'; p = 'denim'; h = 'ginger'; u = 'teal'; b = 'gold'; c = 'teal'; s = 'pale'; e = '#2F5A1C'; hat = 'hood' }
 	Priest     = @{ t = 'white'; p = 'umber'; h = 'brown'; u = 'linen'; b = 'gold'; s = 'pale'; e = '#3F2A14'; hat = 'tonsure'; robe = $true }
 }
 $letters = @{ t = 'LtT'; p = '.pP'; h = 'lhH'; u = 'vuU'; b = '.bB'; a = '.aA'; c = '.cC'; d = '.dD'; s = 'qsS' }
@@ -425,6 +426,19 @@ $items = [ordered]@{
 '...oggddddo...',
 '....ogddo.....',
 '.....ooo......') }
+	WarHorn = @{ colors = @{ a = '#F6E7C1'; b = '#D9B878'; c = '#A67C46'; g = '#F2C94C'; d = '#B9822C' }; art = @(
+'.............ooo',
+'...........oogdo',
+'..........oaggdo',
+'.........oaabgdo',
+'........oaabbcdo',
+'.......oaabbcoo.',
+'oo...ooaabbco...',
+'ogoooaaabbco....',
+'ogdaaabbbco.....',
+'.odbbbbcco......',
+'..occccoo.......',
+'...oooo.........') }
 	BuildersSeal = @{ colors = @{ a = '#E8695C'; b = '#B8363A'; c = '#7E2030'; g = '#F2C94C'; d = '#B9822C' }; art = @(
 '....oooo....',
 '..ooaabboo..',

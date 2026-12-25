@@ -10,6 +10,7 @@ NPCs: {
 	Blacksmith.DisplayName: Blacksmith
 	Guard.DisplayName: Guard
 	Priest.DisplayName: Priest
+	Adventurer.DisplayName: Adventurer
 }
 
 Items: {
@@ -29,6 +30,15 @@ Items: {
 		Tooltip: Grants immunity to knockback
 	}
 
+	WarHorn: {
+		DisplayName: Norman War Horn
+		Tooltip:
+			'''
+			Calls Hearthvale to challenge a boss it has prepared for
+			Sound it where and when that boss would appear
+			'''
+	}
+
 	BuildersSeal: {
 		DisplayName: Builders' Seal
 		Tooltip: Pressed into every contract for the Dungeon. The reeve will want this.
@@ -43,12 +53,23 @@ Items: {
 Buildings: {
 	Hall: Hall
 	Cottage: Cottage
+	Storehouse: Storehouse
 	Lodge: Quarry Lodge
 	Farmstead: Farmstead
 	Market: Market Stall
 	Smithy: Smithy
 	Watchtower: Watchtower
 	Chapel: Chapel
+	Guildhall: Guildhall
+	Cottage2: larger Cottage
+	Storehouse2: larger Storehouse
+	Lodge2: larger Quarry Lodge
+	Farmstead2: larger Farmstead
+	Smithy2: Smithy cellar
+	Guildhall2: Guildhall cellar
+	Storehouse3: Storehouse cellar
+	Hall2: Hall cellar
+	Chapel2: Chapel crypt
 }
 
 Ranks: {
@@ -71,11 +92,39 @@ Buttons: {
 	Accept: Accept
 	HandIn: Hand in
 	Sell: Sell materials
+	Join: Come with me
+	Dismiss: Head home
+	Challenge: Challenge a boss
 }
 
 Village: {
 	Started: Hearthvale has broken ground on a new {0}.
 	Finished: The {0} is finished. {1} the {2} has moved in.
+	FinishedEmpty: The {0} is finished.
+	Enlarging: Hearthvale is adding a second storey to the {0}.
+	Excavating: Hearthvale is digging a cellar beneath the {0}.
+	Returned: "{0} is back from the caves with {1}"
+	BetterGear: The smith has forged better weapons for the adventurers. They will go deeper now.
+	Rally: "{0} is coming to fight beside you!"
+	Joined: Lead on. I will keep up.
+	Dismissed: Until next time, then. I will see myself home.
+	WillNotJoin: I only fight beside friends of Hearthvale. Help the reeve first, and then ask me again.
+	ReachedUnderworld: The quarriers have broken through to the underworld. They will lay a floor above the lava.
+	CausewayDone: The quarriers have finished the underworld floor. The quarry stairs will take you down to it.
+	Prepared: The Normans are prepared to challenge {0}. {1}
+	ChallengeBegins: The Normans challenge {0}!
+	ChallengeWhen: We are prepared to challenge {0}. {1}
+	AlreadyFighting: One monster at a time!
+	BossBeaten: The Normans will sing of the day {0} fell.
+	BossEscaped: "{0} got away. The Normans are still willing to try again."
+	NoBosses: There is nothing left in this world that we would need your help to fight.
+	NotReadyStanding: Why would we risk our lives for you? Make things right with the reeve first.
+	NotReadyGear: We mean to face {0} next, but we need better weapons. We have level {2} and want level {1}. More ore from the caves would do it.
+	NotReadyFighters: We mean to face {0} next, but we are too few. {4} of us are fit to go, and it wants {3}. Help the village grow.
+	NotReadyCauseway: We mean to face {0} next, but not over open lava. Give the quarriers time to reach the underworld and lay a floor there.
+	HornGiven: Take this horn. Sound it when the time is right, and we will come to you wherever you are.
+	HornUnheard: Nobody answers.
+	Theft: The villagers saw you take what was not yours from their stores.
 	Replacement: "{0} has come to Hearthvale as the new {1}."
 	Death: "{0} the {1} has died."
 	RankChanged: Hearthvale now regards you as: {0}.
@@ -99,16 +148,101 @@ Village: {
 	DaysLeft: ({0} days left)
 }
 
+Bosses: {
+	KingSlime: {
+		Name: King Slime
+		When: Meet him by day, out in the open near either edge of the world.
+	}
+
+	Eye: {
+		Name: the Eye of Cthulhu
+		When: Face it above ground at night, once you have 200 life and 10 defense.
+	}
+
+	Eater: {
+		Name: the Eater of Worlds
+		When: Face it in the Corruption.
+	}
+
+	Brain: {
+		Name: the Brain of Cthulhu
+		When: Face it in the Crimson.
+	}
+
+	QueenBee: {
+		Name: the Queen Bee
+		When: Face her inside a hive, under the jungle.
+	}
+
+	Skeletron: {
+		Name: Skeletron
+		When: Face him at the Dungeon gate at night.
+	}
+
+	Deerclops: {
+		Name: Deerclops
+		When: Face it above ground in the snow at night.
+	}
+
+	WallOfFlesh: {
+		Name: the Wall of Flesh
+		When: Face it in the underworld.
+	}
+
+	Destroyer: {
+		Name: the Destroyer
+		When: Face it above ground at night.
+	}
+
+	Twins: {
+		Name: the Twins
+		When: Face them above ground at night.
+	}
+
+	SkeletronPrime: {
+		Name: Skeletron Prime
+		When: Face it above ground at night.
+	}
+
+	Plantera: {
+		Name: Plantera
+		When: Face it deep under the jungle.
+	}
+
+	Golem: {
+		Name: Golem
+		When: Face it inside the jungle temple.
+	}
+}
+
 Quests: {
 	FirstRoof: {
 		Title: A Second Roof
-		Offer: One hall cannot hold a village. Help us raise a cottage. Sell me wood and stone and it will go up sooner.
+		Offer: One hall cannot hold a village. Help us raise a cottage. Sell me {0} wood or stone, or come back when the cottage is finished.
 		Thanks: Two roofs. That is a village, near enough. You have our thanks.
+	}
+
+	Stores: {
+		Title: Somewhere to Put It
+		Offer: Our wood is stacked in the hall and our stone is stacked on the wood. Help us raise a storehouse. Sell me {0} wood or stone, or come back when it is finished.
+		Thanks: At last, I can see the floor of my own hall. You may keep your own things in the storehouse too. If I ask for something, leave it there and I will find it.
+	}
+
+	Forge: {
+		Title: Iron for the Village
+		Offer: Our tools are worn to nubs. Bring {0} iron or lead bars, and our people can work and defend themselves properly.
+		Thanks: Good metal, honestly come by. You will hear the hammering for days.
+	}
+
+	Eye: {
+		Title: The Eye Above
+		Offer: Something enormous watches the village on dark nights. The little eyes answer to it. When you are strong enough, bring down the Eye of Cthulhu.
+		Thanks: I looked up last night and saw only stars. You cannot know what that is worth.
 	}
 
 	Seal: {
 		Title: The Builders' Seal
-		Offer: Our forebears built the Dungeon, and signed for it with a seal. Skeletons underground still carry their things. Bring the seal home.
+		Offer: Our forebears built the Dungeon, and signed for it with a seal. Skeletons in the deep caverns still carry their things. You need not go near the Dungeon itself. Bring the seal home.
 		Thanks: Look at the wear on it. My family pressed this into wax for a hundred years.
 	}
 
@@ -185,6 +319,46 @@ Quests: {
 	}
 }
 
+Activities: {
+	Idle: (Nothing needs doing just now.)
+	Resting: (I am taking a break.)
+	Collecting: (I saw something useful on the ground. I am going to pick it up.)
+	Hauling: (I am carrying this to the stores.)
+	Fighting: (Not now! There is a monster!)
+	GoingHome: (It is late. I am heading home.)
+	Sleeping: (I was trying to sleep.)
+	OnWatch: (I am on watch until morning.)
+	Exploring: (I am exploring. Watch your footing.)
+	Returning: (I am on my way home with what I found.)
+	Following: (I am with you. Lead the way.)
+
+	Traveling: {
+		Reeve: (I am on my way to look in on someone.)
+		Mason: (I am on my way to a building.)
+		Farmer: (I am heading out to the crops.)
+		Woodcutter: (I am off to fell a tree.)
+		Quarrier: (I am on my way down to the quarry.)
+		Merchant: (I am on my way to open the stall.)
+		Blacksmith: (I am on my way to the forge.)
+		Guard: (I am walking my rounds.)
+		Priest: (I am on my way to the chapel.)
+		Adventurer: (I am going to pack for the next trip.)
+	}
+
+	Working: {
+		Reeve: (I am working. Checking that everything is as the ledger says.)
+		Mason: (I am working on this building.)
+		Farmer: (I am working. This patch is ready to bring in.)
+		Woodcutter: (I am working. Stand clear of the tree.)
+		Quarrier: (I am working. Mind the falling stone.)
+		Merchant: (I am working. The stall is open.)
+		Blacksmith: (I am working. The iron will not wait.)
+		Guard: (I am working. Keeping a lookout.)
+		Priest: (I am working. Tending to the chapel.)
+		Adventurer: (I am working. Coiling rope for the next trip.)
+	}
+}
+
 Dialogue: {
 	Reeve: {
 		0: Welcome to Hearthvale, traveler.
@@ -238,5 +412,11 @@ Dialogue: {
 		0: Rest a while. Wounds close faster among friends.
 		1: We pray for those still walking the Dungeon's halls.
 		2: Red moons, green goblins, and still the bread rises. That is enough for me.
+	}
+
+	Adventurer: {
+		0: Always tie off the rope before you look down. Never after.
+		1: If you find a torch down there, it may be one of mine. Leave it lit.
+		2: Bring me better steel and I will bring you better stories.
 	}
 }
