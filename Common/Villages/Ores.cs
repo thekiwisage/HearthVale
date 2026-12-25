@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Terraria.ID;
 
 namespace HearthVale.Common.Villages
@@ -11,11 +12,15 @@ namespace HearthVale.Common.Villages
 			[TileID.Silver] = ItemID.SilverOre, [TileID.Tungsten] = ItemID.TungstenOre, [TileID.Gold] = ItemID.GoldOre, [TileID.Platinum] = ItemID.PlatinumOre,
 			[TileID.Amethyst] = ItemID.Amethyst, [TileID.Topaz] = ItemID.Topaz, [TileID.Sapphire] = ItemID.Sapphire,
 			[TileID.Emerald] = ItemID.Emerald, [TileID.Ruby] = ItemID.Ruby, [TileID.Diamond] = ItemID.Diamond,
-			[TileID.Hellstone] = ItemID.Hellstone
+			[TileID.Demonite] = ItemID.DemoniteOre, [TileID.Crimtane] = ItemID.CrimtaneOre, [TileID.Hellstone] = ItemID.Hellstone,
+			[TileID.Cobalt] = ItemID.CobaltOre, [TileID.Palladium] = ItemID.PalladiumOre, [TileID.Mythril] = ItemID.MythrilOre,
+			[TileID.Orichalcum] = ItemID.OrichalcumOre, [TileID.Adamantite] = ItemID.AdamantiteOre, [TileID.Titanium] = ItemID.TitaniumOre
 		};
 
 		/// <summary>The item a block yields, or 0 if it is not an ore.</summary>
 		public static int ItemFor(int tile) => Items.GetValueOrDefault(tile);
+
+		public static int TileFor(int item) => Items.First(p => p.Value == item).Key;
 
 		public static bool IsOre(int item) => Items.ContainsValue(item);
 	}

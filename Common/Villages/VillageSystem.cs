@@ -34,6 +34,8 @@ namespace HearthVale.Common.Villages
 			Construction.Reset();
 			Economy.Reset();
 			BossHunt.Reset();
+			Obstructions.Reset();
+			Outfitting.Reset();
 		}
 
 		public override void SaveWorldData(TagCompound tag)
@@ -78,10 +80,12 @@ namespace HearthVale.Common.Villages
 				Construction.Update(Village, rate);
 			}
 
+			Treasure.NoteOpenChests(Village);
 			if (checkTimer-- <= 0) {
 				checkTimer = 60;
 				SpawnMissingVillagers();
 				Storehouse.Update(Village);
+				Outfitting.Update(Village);
 				Village.Quests.Update(Village);
 				BossHunt.Update(Village);
 			}
@@ -92,6 +96,9 @@ namespace HearthVale.Common.Villages
 			Village.Day++;
 			Economy.Eat(Village);
 			Village.Quests.NewDay();
+			// Whatever kept a building from growing may be gone by now.
+			foreach (Building building in Village.Buildings)
+				building.CannotGrow = false;
 
 			// A newcomer takes the post of anyone who died.
 			foreach (VillagerRecord record in Village.Villagers) {

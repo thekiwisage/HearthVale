@@ -52,6 +52,11 @@ namespace HearthVale.Common.Quests
 	public static class BossHunt
 	{
 		private const int VictoryStanding = 5;
+		private const int RematchStanding = 1;
+		/// <summary>Days before the village will go out again.</summary>
+		private const int RestAfterVictory = 2;
+		private const int RestAfterDefeat = 3;
+		private const int KillMemory = 180;
 		private const int GateRange = 60;
 
 		public static readonly IReadOnlyList<Boss> All = new Boss[] {
@@ -83,7 +88,21 @@ namespace HearthVale.Common.Quests
 		/// <summary>The fight the player called for, while it lasts.</summary>
 		public static Boss Current { get; private set; }
 
-		public static void Reset() => Current = null;
+		private static bool isRematch;
+		private static uint? lastKill;
+
+		public static void Reset()
+		{
+			Current = null;
+			lastKill = null;
+		}
+
+		/// <summary>Call when any NPC is killed, as opposed to leaving.</summary>
+		public static void OnKilled(NPC npc)
+		{
+			if (Current?.Types.Contains(npc.type) == true)
+				lastKill = Main.GameUpdateCount;
+		}
 
 		/// <summary>The causeway comes first, unless this village has nowhere to dig its way down.</summary>
 		private static bool HasFooting(VillageState village) =>
@@ -128,18 +147,37 @@ namespace HearthVale.Common.Quests
 		/// <summary>Everything the village would take on right now.</summary>
 		public static List<Boss> Ready(VillageState village) => Upcoming().Where(b => IsReadyFor(village, b)).ToList();
 
+		/// <summary>Bosses beaten before that the village would face again.</summary>
+		private static IEnumerable<Boss> Rematches(VillageState village) =>
+			All.Where(b => b.Downed() && b.Exists?.Invoke() != false && IsReadyFor(village, b));
+
+		/// <summary>Everything the village can be called to fight once it is rested, new challenges first.</summary>
+		public static List<Boss> Willing(VillageState village) => Ready(village).Concat(Rematches(village)).ToList();
+
 		/// <summary>Call about once a second. Announces new challenges and the outcome of the current one.</summary>
 		public static void Update(VillageState village)
 		{
 			if (Current is Boss boss && !IsAlive(boss)) {
 				Current = null;
-				if (boss.Downed()) {
-					Reputation.Change(village, VictoryStanding);
+				// Whatever part of it was left at the end must have been killed, not gone away.
+				if (lastKill is uint kill && Main.GameUpdateCount - kill < KillMemory) {
+					village.Weary = false;
+					village.RestedOn = village.Day + RestAfterVictory;
+					Reputation.Change(village, isRematch ? RematchStanding : VictoryStanding);
 					VillageSystem.Announce("Village.BossBeaten", boss.Name);
 				}
 				else {
-					VillageSystem.Announce("Village.BossEscaped", boss.Name);
+					VillageSystem.Announce("Village.BossEscaped", boss.Name, RestAfterDefeat);
 				}
+			}
+
+			if (village.IsRecovering)
+				return;
+			if (village.RestedOn > 0 && Current == null) {
+				village.RestedOn = 0;
+				village.Weary = false;
+				if (Willing(village).Count > 0)
+					VillageSystem.Announce("Village.Rested");
 			}
 
 			foreach (Boss next in Ready(village).Where(b => !village.Heralded.Contains(b.Key))) {
@@ -165,24 +203,36 @@ namespace HearthVale.Common.Quests
 					return VillageSystem.Text("Village.AlreadyFighting");
 			}
 
-			List<Boss> ready = Ready(village);
-			if (ready.Find(b => b.Conditions(player)) is Boss boss) {
+			if (Current != null)
+				return VillageSystem.Text("Village.AlreadyFighting");
+			if (village.IsRecovering)
+				return VillageSystem.Text(village.Weary ? "Village.Weary" : "Village.Recovering", village.RestedOn - village.Day);
+
+			List<Boss> ready = Ready(village), willing = Willing(village);
+			if (willing.Find(b => b.Conditions(player)) is Boss boss) {
 				Current = boss;
+				isRematch = !ready.Contains(boss);
+				lastKill = null;
+				// Counts as lost until it is won, so leaving the world is no way out.
+				village.Weary = true;
+				village.RestedOn = village.Day + RestAfterDefeat;
 				boss.Start(player);
 				// The game gives up if it finds no room for one just out of sight.
 				if (!IsAlive(boss))
 					NPC.SpawnBoss((int)player.Center.X + 800, (int)player.Center.Y - 500, boss.Types[0], player.whoAmI);
 				return VillageSystem.Text("Village.ChallengeBegins", boss.Name);
 			}
-			if (ready.Count > 0)
-				return string.Join("\n", ready.Select(b => VillageSystem.Text("Village.ChallengeWhen", b.Name, b.When)));
-			return Upcoming().LastOrDefault() is Boss next ? Shortfall(village, next) : VillageSystem.Text("Village.NoBosses");
+			string answer = ready.Count > 0 ? string.Join("\n", ready.Select(b => VillageSystem.Text("Village.ChallengeWhen", b.Name, b.When)))
+				: Upcoming().LastOrDefault() is Boss next ? Shortfall(village, next)
+				: VillageSystem.Text("Village.NoBosses");
+			string again = string.Join(", ", willing.Except(ready).Select(b => b.Name));
+			return again == "" ? answer : answer + "\n" + VillageSystem.Text("Village.WouldRematch", again);
 		}
 
 		private static string Shortfall(VillageState village, Boss boss)
 		{
 			string key = village.Standing < 0 ? "Standing" : village.Gear < boss.Gear ? "Gear" : Fighters(village) < boss.Fighters ? "Fighters" : "Causeway";
-			return VillageSystem.Text($"Village.NotReady{key}", boss.Name, boss.Gear + 1, village.Gear + 1, boss.Fighters, Fighters(village));
+			return VillageSystem.Text($"Village.NotReady{key}", boss.Name, boss.Gear + 1, village.Gear + 1, boss.Fighters, Fighters(village), Outfitting.Need(village, Outfit.Adventurers));
 		}
 	}
 }

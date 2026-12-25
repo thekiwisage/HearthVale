@@ -55,6 +55,12 @@ namespace HearthVale
 			void Check(string name, bool passed) => report.AppendLine($"{(passed ? "ok  " : "FAIL")} {name}");
 
 			report.AppendLine($"INFO spawn=({Main.spawnTileX},{Main.spawnTileY}) hall={village.Hall.Area}");
+			report.AppendLine($"START day {village.Day}, land {village.Left}..{village.Right}, reach {Roads.Reach(village)}, stock {string.Join("/", village.Stock)}, next {village.NextPlan?.Key}, site {village.Site?.Plan}, noRoom {village.NoRoom}");
+			report.AppendLine("START buildings " + string.Join(" ", village.Buildings.Select(b => $"{b.Plan}{b.Level}@{b.Area.Left}-{b.Area.Right - 1},{b.GroundY}")));
+			report.AppendLine("START quarries " + string.Join(" ", village.Quarries.Select(q => $"{q.Mouth.X},{q.Mouth.Y} depth {q.Depth} digger {q.Digger} exhausted {q.Exhausted}")));
+			report.AppendLine("START sites: " + Quarry.Explain(village));
+			for (int x = village.Left - 60; x < village.Right + 60; x += 4)
+				report.AppendLine($"LAND {x} {Terrain.FindSurface(x, village.Hall.GroundY - 60)}");
 			Check("vanilla housing refused", !WorldGen.StartRoomCheck(village.Hall.Area.Center.X, village.Hall.GroundY - 2));
 
 			// A block the player placed where the village would like to build must survive. On a hillside it would block the only road, so leave it out.
@@ -89,9 +95,13 @@ namespace HearthVale
 			DrawMap(report, village);
 			CheckVillagers(report, village, Check);
 			CheckPosts(report, village, Check);
+			CheckObstructions(report, village, Check);
 			CheckStorehouse(village, Check);
 			CheckRepair(village, Check);
 			CheckQuestsAndTrade(village, Check);
+			CheckOutfits(report, village, Check);
+			CheckTreasure(report, village, Check);
+			CheckIslands(report, village, Check);
 			CheckUnderworld(report, village, Check);
 			CheckBosses(report, village, Check);
 
@@ -143,6 +153,8 @@ namespace HearthVale
 				system.PostUpdateWorld();
 			}
 			Main.dayRate = 1;
+			if (village.NextPlan != null)
+				report.AppendLine($"INFO unbuilt {string.Join(" ", village.UnbuiltPlans.Select(p => p.Key))}; quarries {string.Join(" ", village.Quarries.Select(q => q.Mouth.X))}; buildings {string.Join(" ", village.Buildings.Select(b => $"{b.Plan}@{b.Area.Left},{b.GroundY}"))}");
 			report.AppendLine($"INFO stopped on day {village.Day}, noRoom={village.NoRoom}, missing {village.NextPlan?.Key ?? "nothing"}, land={village.Left}..{village.Right}, site={village.Site?.Plan ?? "none"}");
 		}
 
@@ -178,8 +190,8 @@ namespace HearthVale
 			report.AppendLine($"INFO stock after a day {string.Join("/", village.Stock)}, trees {trees} -> {CountTrees(village)}");
 			report.AppendLine($"INFO reach {Roads.Reach(village)} of {village.Left}..{village.Right}, buildings {village.Buildings.Min(b => b.Area.Left)}..{village.Buildings.Max(b => b.Area.Right)}");
 			foreach (Quarry q in village.Quarries)
-				report.AppendLine($"INFO quarry at {q.Mouth} depth {q.Depth}, digger {q.Digger}, exhausted {q.Exhausted}");
-			report.AppendLine($"INFO explored {string.Join(" ", village.Explored.Select(p => $"{p.X},{p.Y}"))}; ore {village.Ore}, gear {village.Gear}; ropes {CountTiles(TileID.Rope)}, lamp posts {CountTiles(TileID.WoodenBeam)}, slabs {CountTiles(TileID.StoneSlab)}, sunflowers {CountTiles(TileID.Sunflower)}");
+				report.AppendLine($"INFO quarry at {q.Mouth} depth {q.Depth}, digger {q.Digger}, exhausted {q.Exhausted} {q.ClosedBy}");
+			report.AppendLine($"INFO explored {string.Join(" ", village.Explored.Select(p => $"{p.X},{p.Y}"))}; ore {village.Ore}, gear {village.Gear}, guards {village.GuardGear}, pick {village.PickTier}, next {Outfitting.FirstNeed(village)}, wanted {string.Join(" ", Outfitting.Wanted(village).Select(Lang.GetItemNameValue))}; ropes {CountTiles(TileID.Rope)}, lamp posts {CountTiles(TileID.WoodenBeam)}, slabs {CountTiles(TileID.StoneSlab)}, sunflowers {CountTiles(TileID.Sunflower)}");
 			int shafts = 0;
 			for (int x = village.Left - 100; x < village.Right + 100; x++) {
 				for (int y = 100; y < Main.maxTilesY - 300; y++) {
@@ -261,7 +273,7 @@ namespace HearthVale
 			{
 				Roads.Route route = Roads.Plan(village);
 				return Enumerable.Range(sapling.X - 6, 13).Any(x => x != sapling.X && x >= route.Left && x < route.Left + route.Path.Length && route.IsBridge(x - route.Left)
-					&& Main.tile[x, route.Path[x - route.Left] + 1].TileType == TileID.WoodenBeam && IsWhole((x, route.Path[x - route.Left], route.Columns[x - route.Left].Land)));
+					&& Enumerable.Range(route.Path[x - route.Left] + 1, 2).Any(y => Main.tile[x, y].HasTile && Main.tile[x, y].TileType == TileID.WoodenBeam) && IsWhole((x, route.Path[x - route.Left], route.Columns[x - route.Left].Land)));
 			}
 
 			Finish();
@@ -305,11 +317,123 @@ namespace HearthVale
 			Finish();
 		}
 
+		/// <summary>Puts the player's blocks in the way of a road, a villager, a building and a quarry in turn.</summary>
+		private static void CheckObstructions(StringBuilder report, VillageState village, Action<string, bool> check)
+		{
+			bool Told(string kind) => Obstructions.Kinds.Any(k => k.StartsWith(kind));
+			void Put(int x, int y)
+			{
+				Main.tile[x, y].ClearTile();
+				WorldGen.PlaceTile(x, y, TileID.StoneSlab, mute: true, forced: true);
+				VillageProtection.OnPlayerPlaced(x, y);
+			}
+			void Take(int x, int y)
+			{
+				VillageProtection.OnRemoved(x, y, false);
+				Main.tile[x, y].ClearTile();
+				WorldGen.SquareTileFrame(x, y);
+			}
+			void Mend()
+			{
+				for (int i = 0; i < 20000 && Roads.Grade(village); i++) { }
+				Obstructions.CheckRoad(village);
+			}
+
+			Mend();
+			check($"no complaints without cause ({string.Join(" / ", Obstructions.Texts)})", !Obstructions.Kinds.Any());
+
+			// A wall across the road, somewhere open with a home beyond it.
+			var walk = new Roads.Walk(village);
+			int hallRight = village.Hall.Area.Right;
+			bool IsOpen(int x) => village.Buildings.All(b => x < b.Area.Left - 4 || x > b.Area.Right + 3) && village.Quarries.All(q => !q.Undermines(x, x));
+			VillagerRecord sleeper = village.Villagers.Where(v => v.Profession is not (Profession.Guard or Profession.Adventurer or Profession.Quarrier) && VillageSystem.FindNpc(v.Id) != null)
+				.FirstOrDefault(v => Wall(v) != null);
+			int? Wall(VillagerRecord v)
+			{
+				int home = VillageSystem.HomeOf(v).Area.Center.X, hall = village.Hall.Area.Center.X;
+				for (int x = Math.Min(home, hall); x < Math.Max(home, hall); x++) {
+					if (IsOpen(x) && walk.RowAt(x) is int row && walk.RowAt(x - 1) == row && walk.RowAt(x + 1) == row && Terrain.IsGround(Main.tile[x, row]))
+						return x;
+				}
+				return null;
+			}
+			if (sleeper != null && Wall(sleeper) is int at && walk.RowAt(at) is int road) {
+				for (int y = road - 8; y < road; y++)
+					Put(at, y);
+				Mend();
+				var blocked = new Roads.Walk(village);
+				int side = Math.Sign(VillageSystem.HomeOf(sleeper).Area.Center.X - at), end = side > 0 ? blocked.Right : blocked.Left;
+				// Sometimes the road can be ramped up over the wall, and then there is nothing to complain about.
+				bool isCutOff = (at - end) * side >= 0;
+				report.AppendLine($"INFO wall at {at}, road {road}, walk ends at {end}, cut off {isCutOff}");
+				check($"blocked road noticed only if cut off ({Obstructions.Texts.FirstOrDefault()})", Told("Road") == isCutOff);
+				Obstructions.CheckRoad(village);
+				check("told only once a day", Obstructions.Kinds.Count(k => k.StartsWith("Road")) <= 1);
+
+				NPC npc = VillageSystem.FindNpc(sleeper.Id);
+				int from = isCutOff ? end - side : at - side * 12;
+				npc.Bottom = new Vector2(from * 16 + 8, (blocked.RowAt(from) ?? road) * 16);
+				npc.velocity = Vector2.Zero;
+				Main.dayTime = false;
+				for (int i = 0; i < 800; i++)
+					npc.UpdateNPC(npc.whoAmI);
+				Main.dayTime = true;
+				report.AppendLine($"INFO {sleeper.Profession} went from {from} to {npc.Center.X / 16:0.0},{npc.Bottom.Y / 16:0.0}, wall {at}, home {VillageSystem.HomeOf(sleeper).Area}, {(npc.ModNPC as Villager)?.Activity}");
+				check($"blocked villager speaks up ({Obstructions.Texts.LastOrDefault()})", Told("Travel") || !isCutOff || Math.Abs(npc.Center.X / 16 - at) > 5);
+
+				check("the wall is left standing", Enumerable.Range(road - 8, 8).All(y => Main.tile[at, y].HasTile));
+				for (int y = road - 8; y < road; y++)
+					Take(at, y);
+				Mend();
+				walk = new Roads.Walk(village);
+				report.AppendLine($"INFO afterwards {walk.Left}..{walk.Right}, {Obstructions.Texts.FirstOrDefault()}");
+				if (Told("Road"))
+					DrawMap(report, village);
+				check("road notice withdrawn", !Told("Road"));
+			}
+			else {
+				report.AppendLine("INFO no open road to block");
+			}
+			Obstructions.Reset();
+
+			// One block where a wall should go up.
+			Building tower = village.Buildings.Find(b => b.Plan == "Watchtower");
+			var gap = Enumerable.Range(0, tower.Blueprint.Floor).SelectMany(y => Enumerable.Range(0, tower.Blueprint.Width).Select(x => new Point(x, y))).First(p => tower.Blueprint.TileAt(p.X, p.Y) == TileID.GrayBrick);
+			(int gapX, int gapY) = (tower.Position.X + gap.X, tower.Position.Y + gap.Y);
+			int people = village.Villagers.Count;
+			tower.Complete = false;
+			Put(gapX, gapY);
+			for (int i = 0; i < 40000 && !tower.Complete; i++)
+				Construction.Update(village, 1);
+			check($"blocked build noticed ({Obstructions.Texts.FirstOrDefault()})", Told("Build") && Main.tile[gapX, gapY].TileType == TileID.StoneSlab);
+			village.Villagers.RemoveRange(people, village.Villagers.Count - people);
+			tower.Complete = true;
+			Take(gapX, gapY);
+			village[Good.Stone] = 100;
+			for (int i = 0; i < 20000 && !Main.tile[gapX, gapY].HasTile; i++)
+				Construction.Update(village, 1);
+			check("build put right once the block is gone", !Told("Build") && Main.tile[gapX, gapY].TileType == TileID.GrayBrick);
+
+			if (village.Quarries.Find(q => !q.Exhausted && !q.Arrived && q.Depth > 0) is Quarry quarry) {
+				int below = quarry.Mouth.Y + 1 + quarry.Depth;
+				Put(quarry.Mouth.X, below);
+				for (int i = 0; i < 20 && !quarry.Exhausted && quarry.NextBlock(village) is Point p; i++)
+					Construction.Dig(village, p.X, p.Y);
+				check($"blocked quarry noticed ({Obstructions.Texts.LastOrDefault()})", Told("Quarry") && quarry.Exhausted);
+				Take(quarry.Mouth.X, below);
+				check("quarry opens again", !quarry.Exhausted && !Told("Quarry"));
+			}
+			Obstructions.Reset();
+		}
+
 		private static void CheckStorehouse(VillageState village, Action<string, bool> check)
 		{
 			for (int i = 0; i < 3; i++)
 				village.Stock[i] = 100;
 			Storehouse.Update(village);
+			// In a world someone has played, they may have stored things of their own already.
+			village.Credit.Clear();
+			village.Thanked.Clear();
 			Building building = Storehouse.Find(village);
 			Chest[] chests = Main.chest.Where(c => c != null && building.Whole.Contains(c.x, c.y)).ToArray();
 			Item Shelf(int type) => chests.SelectMany(c => c.item).FirstOrDefault(i => i.type == type && !i.IsAir);
@@ -345,6 +469,7 @@ namespace HearthVale
 			check("taking more is still theft", village.Standing == standing - 3);
 
 			// Quests look in the storehouse as well as in the pack.
+			int ownBars = chests.SelectMany(c => c.item).Where(i => !i.IsAir && i.type is ItemID.IronBar or ItemID.LeadBar).Sum(i => i.stack);
 			Item bars = chests.SelectMany(c => c.item).First(i => i.IsAir);
 			bars.SetDefaults(ItemID.IronBar);
 			bars.stack = 7;
@@ -356,8 +481,213 @@ namespace HearthVale
 			check("stored items count for quests", forge.Progress(village, player, 0, 0) == 10);
 			forge.Collect(village, player);
 			Storehouse.Update(village);
-			check("quest takes stored items first", Shelf(ItemID.IronBar) == null && player.inventory[0].stack == 2 && village.Standing == standing - 3);
+			int leftBars = chests.SelectMany(c => c.item).Where(i => !i.IsAir && i.type is ItemID.IronBar or ItemID.LeadBar).Sum(i => i.stack);
+			check($"quest takes stored items first (had {ownBars}, now {leftBars}, pack {player.inventory[0].stack}, standing {village.Standing - standing})", leftBars == ownBars && player.inventory[0].stack == 2 && village.Standing == standing - 3);
 		}
+
+		/// <summary>Runs a quarry into rock that iron cannot break, and works up to a pickaxe that can.</summary>
+		private static void CheckOutfits(StringBuilder report, VillageState village, Action<string, bool> check)
+		{
+			(int gear, int guards, int pick) = (village.Gear, village.GuardGear, village.PickTier);
+			(village.Gear, village.GuardGear, village.PickTier) = (0, 0, 0);
+			var ores = new[] { ItemID.SilverOre, ItemID.TungstenOre, ItemID.GoldOre, ItemID.PlatinumOre, ItemID.DemoniteOre, ItemID.CrimtaneOre, ItemID.Hellstone };
+			Storehouse.Update(village);
+			foreach (int ore in ores)
+				Storehouse.Spend(village, ore, 9999);
+			int Here(int a, int b) => Outfitting.Wanted(village) is { Count: > 0 } w && (w[0] == a || w[0] == b) ? w[0] : 0;
+
+			Quarry quarry = village.Quarries.Find(q => !q.Exhausted && !q.Arrived && q.Depth > 0);
+			if (quarry?.NextBlock(village) is Point block) {
+				Tile tile = Main.tile[block.X, block.Y];
+				ushort was = tile.TileType;
+				tile.TileType = TileID.Ebonstone;
+				check("iron stops at ebonstone", Outfitting.IsStopped(village, quarry, block));
+				report.AppendLine("INFO " + VillageSystem.Text("Village.NeedsPickaxe", "Ebonstone Block", Lang.GetItemNameValue(Outfitting.Pickaxe(village)), Outfitting.Need(village, Outfit.Pickaxe)));
+
+				// The player's own ore is not theirs to use.
+				int silver = Here(ItemID.SilverOre, ItemID.TungstenOre);
+				check($"looks for silver or tungsten first ({Lang.GetItemNameValue(silver)})", silver != 0);
+				Storehouse.Add(village, silver, 60);
+				village.Credit[silver] = 60;
+				Outfitting.Update(village);
+				check("player's ore left alone", village.PickTier == 0 && village.GuardGear == 0);
+				village.Credit.Remove(silver);
+				Outfitting.Update(village);
+				check("pickaxe comes before weapons", village.PickTier == 1 && village.GuardGear == 0);
+				Outfitting.Update(village);
+				check("then the guards", village.GuardGear == 1 && Storehouse.CountOwn(village, silver) == 20);
+				check("still stopped", Outfitting.IsStopped(village, quarry, block));
+
+				int gold = Here(ItemID.GoldOre, ItemID.PlatinumOre);
+				check($"then gold or platinum ({Lang.GetItemNameValue(gold)})", gold != 0);
+				Storehouse.Add(village, gold, 25);
+				Outfitting.Update(village);
+				int evil = Here(ItemID.DemoniteOre, ItemID.CrimtaneOre);
+				check($"then demonite or crimtane ({Lang.GetItemNameValue(evil)})", village.PickTier == 2 && evil != 0);
+				Storehouse.Add(village, evil, 25);
+				Outfitting.Update(village);
+				check($"digging goes on ({Lang.GetItemNameValue(Outfitting.Pickaxe(village))})", village.PickTier == 3 && !Outfitting.IsStopped(village, quarry, block) && quarry.HardRock == 0);
+				check("no theft in any of this", !Storehouse.IsInUse(village) && Storehouse.CountOwn(village, evil) == 0);
+				int standing = village.Standing;
+				Storehouse.Update(village);
+				check("smithing is not theft", village.Standing == standing);
+				tile.TileType = was;
+			}
+
+			// Hunting for an ore should lead to it whenever some lies in reach of a cave.
+			village.PickTier = 3;
+			var start = new Point(village.Hall.Area.Center.X, village.Hall.GroundY - 1);
+			var explored = village.Explored;
+			village.Explored = new List<Point>();
+			foreach (int item in new[] { ItemID.SilverOre, ItemID.TungstenOre, ItemID.GoldOre, ItemID.PlatinumOre }) {
+				List<Point> route = CavePaths.Find(village, start, 200, mayDig: false, new[] { item });
+				int near = route == null ? 0 : CavePaths.OresNear(village, route[^1]).Count(o => Ores.ItemFor(Main.tile[o.X, o.Y].TileType) == item);
+				report.AppendLine($"INFO hunt for {Lang.GetItemNameValue(item)}: {(route == null ? "no way" : $"{route.Count} steps to {route[^1]}, {near} there")}");
+			}
+			village.Explored = explored;
+			foreach (int ore in ores)
+				Storehouse.Spend(village, ore, 9999);
+			(village.Gear, village.GuardGear, village.PickTier) = (gear, guards, pick);
+		}
+
+		/// <summary>Sends an adventurer to a cave with a chest in it.</summary>
+		private static void CheckTreasure(StringBuilder report, VillageState village, Action<string, bool> check)
+		{
+			VillagerRecord record = village.Villagers.First(v => v.Profession == Profession.Adventurer);
+			(int gear, int blade, int bow, List<int> worn) = (village.Gear, record.Blade, record.Bow, record.Worn.ToList());
+			village.Gear = 0;
+			(record.Blade, record.Bow) = (0, 0);
+			record.Worn.Clear();
+
+			// Better things are kept, worse ones handed back, and nothing goes missing.
+			List<int> spare = Finds.Outfit(record, 0, new int[] { ItemID.HermesBoots, ItemID.Starfury, ItemID.WoodenSword, ItemID.FlareGun, ItemID.CloudinaBottle, ItemID.Shackle, ItemID.FlurryBoots, ItemID.GoldBow });
+			report.AppendLine($"INFO keeps {string.Join(" ", new[] { record.Blade, record.Bow }.Concat(record.Worn).Select(Lang.GetItemNameValue))}; hands in {string.Join(" ", spare.Select(Lang.GetItemNameValue))}");
+			check("takes the better sword, bow, boots and shackle", record.Blade == ItemID.Starfury && record.Bow == ItemID.GoldBow && record.Worn.Count == 2 && record.Worn.Contains(ItemID.Shackle) && spare.Count == 4);
+			VillagerRecord copy = VillagerRecord.Load(record.Save());
+			check("kit is saved", copy.Blade == record.Blade && copy.Bow == record.Bow && copy.Worn.SequenceEqual(record.Worn));
+			spare = Finds.Outfit(record, Outfitting.BestGear, Array.Empty<int>());
+			check("outgrown weapons are handed in", record.Bow == 0 && spare.Contains(ItemID.GoldBow));
+
+			(record.Blade, record.Bow) = (0, 0);
+			record.Worn.Clear();
+			report.AppendLine($"INFO free chests in the world: {Treasure.All(village).Count}");
+			var start = new Point(village.Hall.Area.Center.X, village.Hall.GroundY - 1);
+			var explored = village.Explored;
+			village.Explored = new List<Point>();
+			List<Point> route = CavePaths.Find(village, start, 70, mayDig: false);
+			if (route == null || VillageSystem.FindNpc(record.Id) is not NPC npc) {
+				report.AppendLine("INFO no cave to hide a chest in");
+			}
+			else {
+				Point end = route[^1];
+				report.AppendLine($"INFO chest cave {route.Count} steps away");
+				for (int x = end.X; x <= end.X + 1; x++) {
+					for (int y = end.Y - 1; y <= end.Y + 1; y++) {
+						Main.tile[x, y].ClearEverything();
+						if (y == end.Y + 1)
+							WorldGen.PlaceTile(x, y, TileID.Stone, mute: true, forced: true);
+					}
+				}
+				int index = WorldGen.PlaceChest(end.X, end.Y);
+				check("chest placed for the test", index >= 0);
+				if (index >= 0) {
+					Chest chest = Main.chest[index];
+					void Fill()
+					{
+						chest.item[0].SetDefaults(ItemID.HermesBoots);
+						chest.item[1].SetDefaults(ItemID.Starfury);
+						chest.item[2].SetDefaults(ItemID.CloudinaBottle);
+						chest.item[3].SetDefaults(ItemID.GoldBar);
+						chest.item[3].stack = 9;
+					}
+					Fill();
+					check("chest seen as treasure", Treasure.All(village).Contains(chest));
+					int spot = VillageState.Pack(chest.x, chest.y);
+					village.PlayerPlaced.Add(spot);
+					check("player's chest left alone", !Treasure.All(village).Contains(chest) && Treasure.Take(village, chest).Count == 0 && !chest.item[0].IsAir);
+					village.PlayerPlaced.Remove(spot);
+
+					int bars = Storehouse.CountOwn(village, ItemID.GoldBar), bottles = Storehouse.CountOwn(village, ItemID.CloudinaBottle);
+					// Leave only this one, so that they are sure to pick it.
+					int[] others = Treasure.All(village).Where(c => c != chest).Select(c => VillageState.Pack(c.x, c.y)).ToArray();
+					village.PlayerPlaced.UnionWith(others);
+					string last = "";
+					npc.life = npc.lifeMax;
+					npc.Bottom = new Vector2(village.Hall.Area.Center.X * 16 + 8, village.Hall.GroundY * 16);
+					var adventurer = (Adventurer)npc.ModNPC;
+					adventurer.SetOutForTest(village);
+					var system = ModContent.GetInstance<VillageSystem>();
+					int i = 0;
+					for (; i < 60000 && (Storehouse.CountOwn(village, ItemID.GoldBar) < bars + 9); i++) {
+						Main.dayTime = true;
+						Main.time = 10000;
+						npc.UpdateNPC(npc.whoAmI);
+						if (i % 60 == 0)
+							Storehouse.Update(village);
+						string state = $"{adventurer.Activity} {string.Join(" ", village.Explored.Select(p => $"{p.X},{p.Y}"))}";
+						if (state != last)
+							report.AppendLine($"TRIP {i} at {npc.Bottom.X / 16:0},{npc.Bottom.Y / 16:0} life {npc.life}: {last = state}");
+					}
+					village.PlayerPlaced.ExceptWith(others);
+					report.AppendLine($"INFO trip took {i} ticks, looted {adventurer.LootedChest}, now {adventurer.Activity}, wears {string.Join(" ", record.Worn.Select(Lang.GetItemNameValue))}, wields {Lang.GetItemNameValue(record.Blade)}; chest at {chest.x},{chest.y}");
+					check("chest looted and broken", !Main.tile[end.X, end.Y].HasTile || !TileID.Sets.BasicChest[Main.tile[end.X, end.Y].TileType]);
+					check("boots and sword kept", record.Worn.Contains(ItemID.HermesBoots) && record.Blade == ItemID.Starfury);
+					check("the rest is in the storehouse", Storehouse.CountOwn(village, ItemID.GoldBar) == bars + 9 && Storehouse.CountOwn(village, ItemID.CloudinaBottle) == bottles + 1);
+				}
+			}
+			village.Explored = explored;
+			village.Gear = gear;
+			(record.Blade, record.Bow, record.Worn) = (blade, bow, worn);
+		}
+
+		/// <summary>Sends an adventurer up to a floating island, if this world has one that can be walked to.</summary>
+		private static void CheckIslands(StringBuilder report, VillageState village, Action<string, bool> check)
+		{
+			List<Chest> sky = Treasure.InSky(village);
+			var start = new Point(village.Hall.Area.Center.X, village.Hall.GroundY - 1);
+			var explored = village.Explored;
+			village.Explored = new List<Point>();
+			List<Point> route = CavePaths.FindIsland(village, start, 400, out int needed);
+			report.AppendLine($"INFO islands {string.Join(" ", sky.Select(c => $"{c.x},{c.y}"))}; hall {start}; {(route == null ? "none in reach" : $"{route.Count} steps, {needed} rope, chest by {route[^1]}")}");
+			VillagerRecord record = village.Villagers.First(v => v.Profession == Profession.Adventurer);
+			if (route != null && VillageSystem.FindNpc(record.Id) is NPC npc) {
+				var adventurer = (Adventurer)npc.ModNPC;
+				(int blade, int bow, List<int> worn) = (record.Blade, record.Bow, record.Worn.ToList());
+				Storehouse.Update(village);
+				Storehouse.Spend(village, ItemID.Rope, 9999);
+				void GoHome()
+				{
+					npc.life = npc.lifeMax;
+					npc.Bottom = new Vector2(village.Hall.Area.Center.X * 16 + 8, village.Hall.GroundY * 16);
+				}
+				check("no climb without enough rope", CavePaths.FindIsland(village, start, needed - 1, out _) == null);
+				Storehouse.Add(village, ItemID.Rope, needed + 40);
+				// Half of it is the player's, stored for the purpose.
+				village.Credit[ItemID.Rope] = needed / 2;
+				int standing = village.Standing;
+				int before = sky.Count;
+				GoHome();
+				adventurer.SetOutForTest(village);
+				Storehouse.Update(village);
+				check($"island comes first, using the player's rope too ({Storehouse.CountAll(village, ItemID.Rope)} left)", Storehouse.CountAll(village, ItemID.Rope) == 40 && village.Standing == standing);
+				int i = 0;
+				float highest = npc.Bottom.Y;
+				for (; i < 60000 && !(adventurer.LootedChest && adventurer.Activity is Activity.Hauling or Activity.Resting); i++) {
+					Main.dayTime = true;
+					Main.time = 10000;
+					npc.UpdateNPC(npc.whoAmI);
+					highest = Math.Min(highest, npc.Bottom.Y);
+				}
+				int foot = route.FindIndex(p => p.Y == route[^1].Y || p.Y < start.Y - 60);
+				report.AppendLine($"INFO climb took {i} ticks to height {highest / 16:0}, looted {adventurer.LootedChest}, rope hung {CountRope(route)}, kit {string.Join(" ", new[] { record.Blade, record.Bow }.Concat(record.Worn).Where(t => t != 0).Select(Lang.GetItemNameValue))}");
+				check("island chest looted and broken", adventurer.LootedChest && Treasure.InSky(village).Count == before - 1);
+				check("rope left hanging all the way", CountRope(route) >= needed - 2);
+				(record.Blade, record.Bow, record.Worn) = (blade, bow, worn);
+			}
+			village.Explored = explored;
+		}
+
+		private static int CountRope(List<Point> route) => route.Distinct().Count(p => Main.tile[p.X, p.Y].HasTile && Main.tile[p.X, p.Y].TileType == TileID.Rope);
 
 		private static void CheckVillagers(StringBuilder report, VillageState village, Action<string, bool> check)
 		{
@@ -523,8 +853,8 @@ namespace HearthVale
 			check("old seal quest replaced by a gentler one", old.Story?.Key == "Stores" && !old.StoryAccepted);
 			var texts = Enum.GetNames<Profession>().SelectMany(p => new[] { $"Activities.Working.{p}", $"Activities.Traveling.{p}" })
 				.Concat(Enum.GetNames<Activity>().Where(a => a is not ("Working" or "Traveling")).Select(a => $"Activities.{a}"))
-				.Concat(new[] { "Village.Theft", "Village.FinishedEmpty", "Village.Enlarging", "Village.Excavating", "Village.Returned", "Village.BetterGear", "Village.Rally", "Village.Joined", "Village.Dismissed", "Village.WillNotJoin", "Village.Prepared", "Village.ChallengeBegins", "Village.ChallengeWhen", "Village.AlreadyFighting", "Village.BossBeaten", "Village.BossEscaped", "Village.NoBosses", "Village.NotReadyStanding", "Village.NotReadyGear", "Village.NotReadyFighters", "Village.NotReadyCauseway", "Village.HornGiven", "Village.HornUnheard", "Village.ReachedUnderworld", "Village.CausewayDone", "Buttons.Challenge", "Buttons.Join", "Buttons.Dismiss" }).Concat(Blueprint.All.Keys.Select(k => $"Buildings.{k}"));
-			check("activity text present", texts.All(k => !VillageSystem.Text(k, "x", "x", "x", "x", "x").Contains("Mods.HearthVale")));
+				.Concat(new[] { "Village.Theft", "Village.FinishedEmpty", "Village.Enlarging", "Village.Excavating", "Village.Returned", "Village.Equipped", "Village.IslandTrip", "Activities.Climbing", "Village.Kit", "Village.Rally", "Village.Joined", "Village.Dismissed", "Village.WillNotJoin", "Village.Prepared", "Village.ChallengeBegins", "Village.ChallengeWhen", "Village.AlreadyFighting", "Village.BossBeaten", "Village.BossEscaped", "Village.NoBosses", "Village.NotReadyStanding", "Village.NotReadyGear", "Village.NotReadyFighters", "Village.NotReadyCauseway", "Village.HornGiven", "Village.HornUnheard", "Village.ReachedUnderworld", "Village.CausewayDone", "Village.BlockedBuild", "Village.BlockedRoad", "Village.BlockedTravel", "Village.BlockedQuarry", "Village.ForgedPickaxe", "Village.ForgedGuards", "Village.ForgedAdventurers", "Village.NeedsPickaxe", "Village.HardRock", "Village.Need", "Village.SmithNeeds", "Activities.NeedsPickaxe", "Activities.Seeking", "Village.BlockedQuarrySite", "Village.Weary", "Village.Recovering", "Village.Rested", "Village.WouldRematch", "Village.BlockedCauseway", "Village.TheQuarry", "Village.TheCauseway", "Village.LeftOfHall", "Village.RightOfHall", "Village.Up", "Village.Down", "Buttons.Challenge", "Buttons.Join", "Buttons.Dismiss" }).Concat(Blueprint.All.Keys.Select(k => $"Buildings.{k}"));
+			check("activity text present", texts.All(k => !VillageSystem.Text(k, "x", "x", "x", "x", "x", "x").Contains("Mods.HearthVale")));
 			check("quest text present", keys.All(k => !k.Contains("Mods.HearthVale")));
 		}
 
@@ -562,7 +892,7 @@ namespace HearthVale
 			check($"shaft reaches the underworld (depth {quarry.Depth}, {blocks} blocks, exhausted {quarry.Exhausted})", quarry.Arrived && village.Causeway != null);
 			if (!quarry.Arrived) {
 				int row = quarry.Mouth.Y + 1 + quarry.Depth;
-				report.AppendLine("INFO stopped by " + string.Join(" ", Enumerable.Range(quarry.Mouth.X - 1, Quarry.Width + 2).Select(x => $"{Main.tile[x, row].TileType}/{Main.tile[x, row].WallType}/{Main.tile[x, row].LiquidAmount}")));
+				report.AppendLine($"INFO stopped by {quarry.ClosedBy}: " + string.Join(" ", Enumerable.Range(quarry.Mouth.X - 1, Quarry.Width + 2).Select(x => $"{Main.tile[x, row].TileType}/{Main.tile[x, row].WallType}/{Main.tile[x, row].LiquidAmount}")));
 				return;
 			}
 
@@ -677,11 +1007,11 @@ namespace HearthVale
 			player.Bottom = new Vector2(village.Hall.Area.Center.X * 16, village.Hall.GroundY * 16);
 			player.ZoneOverworldHeight = true;
 			village.Standing = 10;
-			int ore = village.Ore;
+			int gear = village.Gear, guardGear = village.GuardGear;
 
-			village.Ore = 0;
+			village.Gear = 0;
 			check("not ready for the Eye without weapons", BossHunt.Ready(village).All(b => b.Key != "Eye"));
-			village.Ore = 1000;
+			village.Gear = village.GuardGear = Outfitting.BestGear;
 			BossHunt.Update(village);
 			check("readiness announced once", village.Heralded.Contains("Eye") && village.Heralded.Distinct().Count() == village.Heralded.Count);
 			Main.dayTime = true;
@@ -697,11 +1027,13 @@ namespace HearthVale
 			check($"villagers hurt the Eye ({lost})", lost > 200);
 			check("adventurers and guards both came", joined.Contains(Profession.Adventurer) && joined.Contains(Profession.Guard));
 			EndFight(village, player);
+			CheckRest(village, player, check);
 			check("everyone went home", Main.npc.All(n => !n.active || n.ModNPC is not Villager { IsFollowing: true }));
 
 			if (village.Causeway is Causeway way) {
 				(bool eye, bool evil, bool bones) = (NPC.downedBoss1, NPC.downedBoss2, NPC.downedBoss3);
 				NPC.downedBoss1 = NPC.downedBoss2 = NPC.downedBoss3 = true;
+				village.RestedOn = 0;
 				player.ZoneOverworldHeight = false;
 				player.ZoneUnderworldHeight = true;
 				player.Bottom = new Vector2(way.Start * 16, way.RowAt(way.Start) * 16);
@@ -715,8 +1047,48 @@ namespace HearthVale
 				player.ZoneUnderworldHeight = false;
 			}
 			player.active = false;
-			village.Ore = ore;
+			(village.Gear, village.GuardGear) = (gear, guardGear);
 			Main.dayTime = true;
+		}
+
+		/// <summary>Follows on from a lost fight with the Eye: rest, win, rest again, and a rematch.</summary>
+		private static void CheckRest(VillageState village, Player player, Action<string, bool> check)
+		{
+			bool downed = NPC.downedBoss1;
+			int day = village.Day, standing = village.Standing;
+			NPC.downedBoss1 = false;
+			village.RestedOn = 0;
+			Main.dayTime = false;
+			BossHunt.Challenge(village, player);
+			EndFight(village, player);
+			check($"weary after a loss ({village.RestedOn - village.Day} days)", village.Weary && village.RestedOn == village.Day + 3);
+			string answer = BossHunt.Challenge(village, player);
+			check($"no challenge while weary ({answer})", BossHunt.Current == null && !NPC.AnyNPCs(NPCID.EyeofCthulhu));
+			var copy = VillageState.Load(village.Save());
+			check("rest is saved", copy.Weary && copy.RestedOn == village.RestedOn);
+
+			void Win(string name)
+			{
+				village.Day = Math.Max(village.Day, village.RestedOn);
+				BossHunt.Update(village);
+				Main.dayTime = false;
+				BossHunt.Challenge(village, player);
+				check($"{name} begins", BossHunt.Current?.Key == "Eye");
+				foreach (NPC npc in Main.ActiveNPCs) {
+					if (npc.type == NPCID.EyeofCthulhu)
+						npc.StrikeInstantKill();
+				}
+				village.Standing = 10;
+				BossHunt.Update(village);
+			}
+			Win("second try");
+			check($"victory counted ({village.Standing - 10}, rest {village.RestedOn - village.Day})", NPC.downedBoss1 && village.Standing == 15 && !village.Weary && village.RestedOn == village.Day + 2);
+			Win("rematch");
+			check($"rematch counted ({village.Standing - 10})", village.Standing == 11);
+
+			EndFight(village, player);
+			NPC.downedBoss1 = downed;
+			(village.Day, village.Standing, village.RestedOn, village.Weary) = (day, standing, 0, false);
 		}
 
 		private static (int Lost, HashSet<Profession> Joined) Fight(StringBuilder report, VillageState village, Player player, int type, int ticks)

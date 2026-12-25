@@ -4,6 +4,7 @@ using System.Linq;
 using HearthVale.Common.Quests;
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.ID;
 using Terraria.ModLoader.IO;
 
 namespace HearthVale.Common.Villages
@@ -41,12 +42,24 @@ namespace HearthVale.Common.Villages
 		/// <summary>Index of the building they sleep in.</summary>
 		public int Home;
 
+		/// <summary>Item types an adventurer has found and uses in place of what the village makes, or 0, and the accessories they wear.</summary>
+		public int Blade;
+		public int Bow;
+		public List<int> Worn = new();
+
+		// By name, because the numbers of modded items can change.
+		private static string NameOf(int type) => type == 0 ? "" : ItemID.Search.GetName(type);
+		private static int TypeOf(string name) => ItemID.Search.TryGetId(name ?? "", out int type) ? type : 0;
+
 		public TagCompound Save() => new() {
 			["id"] = Id,
 			["name"] = Name,
 			["profession"] = Profession.ToString(),
 			["alive"] = Alive,
-			["home"] = Home
+			["home"] = Home,
+			["blade"] = NameOf(Blade),
+			["bow"] = NameOf(Bow),
+			["worn"] = Worn.Select(NameOf).ToList()
 		};
 
 		public static VillagerRecord Load(TagCompound tag) => new() {
@@ -54,7 +67,10 @@ namespace HearthVale.Common.Villages
 			Name = tag.GetString("name"),
 			Profession = Enum.TryParse(tag.GetString("profession"), out Profession p) ? p : Profession.Farmer,
 			Alive = tag.GetBool("alive"),
-			Home = tag.GetInt("home")
+			Home = tag.GetInt("home"),
+			Blade = TypeOf(tag.GetString("blade")),
+			Bow = TypeOf(tag.GetString("bow")),
+			Worn = tag.GetList<string>("worn").Select(TypeOf).Where(t => t != 0).ToList()
 		};
 	}
 
@@ -114,7 +130,7 @@ namespace HearthVale.Common.Villages
 	/// </summary>
 	public class VillageState
 	{
-		private const int SaveVersion = 5;
+		private const int SaveVersion = 6;
 
 		/// <summary>First and last columns of the land the village claims.</summary>
 		public int Left;
@@ -135,6 +151,14 @@ namespace HearthVale.Common.Villages
 		/// <summary>Bosses the village has said it is ready for. See BossHunt for the keys.</summary>
 		public List<string> Heralded = new();
 
+		/// <summary>The day the village will be fit to challenge another boss. 0 if it already is.</summary>
+		public int RestedOn;
+
+		/// <summary>True if they are resting because the last challenge was lost.</summary>
+		public bool Weary;
+
+		public bool IsRecovering => Day < RestedOn;
+
 		/// <summary>What the storehouse chests held when last checked. Any difference is the player's doing. Null for an old save that did not say.</summary>
 		public Dictionary<int, int> Shelved = new();
 
@@ -145,8 +169,13 @@ namespace HearthVale.Common.Villages
 		/// <summary>Wood and stone the player has ever provided.</summary>
 		public int Contributed;
 
-		/// <summary>Ore ever brought home, which decides how well the adventurers are equipped.</summary>
+		/// <summary>Ore ever brought home.</summary>
 		public int Ore;
+
+		/// <summary>How far the adventurers' weapons, the guards' weapons and the quarriers' pickaxes have come. See Outfitting.</summary>
+		public int Gear;
+		public int GuardGear;
+		public int PickTier;
 
 		/// <summary>Where adventurers have been lately, so that they look somewhere new.</summary>
 		public List<Point> Explored = new();
@@ -186,9 +215,7 @@ namespace HearthVale.Common.Villages
 		private const int FirstGrowthAt = 4;
 		private const int MostStock = 9999;
 
-		/// <summary>How well equipped the adventurers are, from 0 to 4.</summary>
-		public int Gear => OreForGear.Count(needed => Ore >= needed);
-
+		// Before version 6, the amount of ore alone decided how well equipped the adventurers were.
 		private static readonly int[] OreForGear = { 30, 100, 220, 400 };
 
 		public IEnumerable<Blueprint> UnbuiltPlans => Blueprint.GrowthOrder.Where(p => Buildings.All(b => b.Plan != p.Key));
@@ -245,6 +272,8 @@ namespace HearthVale.Common.Villages
 		private TagCompound SaveBasics() => new() {
 			["version"] = SaveVersion,
 			["heralded"] = Heralded.ToList(),
+			["restedOn"] = RestedOn,
+			["weary"] = Weary,
 			["causewayOpened"] = CausewayOpened,
 			["left"] = Left,
 			["right"] = Right,
@@ -257,6 +286,9 @@ namespace HearthVale.Common.Villages
 			["thanked"] = Tally(Thanked),
 			["contributed"] = Contributed,
 			["ore"] = Ore,
+			["gear"] = Gear,
+			["guardGear"] = GuardGear,
+			["pickTier"] = PickTier,
 			["explored"] = Explored.SelectMany(p => new[] { p.X, p.Y }).ToArray(),
 			["standing"] = Standing,
 			["day"] = Day,
@@ -296,6 +328,9 @@ namespace HearthVale.Common.Villages
 			village.Thanked = LoadTally(tag.GetIntArray("thanked"));
 			village.Contributed = tag.GetInt("contributed");
 			village.Ore = tag.GetInt("ore");
+			village.Gear = tag.GetInt("version") < 6 ? OreForGear.Count(needed => village.Ore >= needed) : tag.GetInt("gear");
+			village.GuardGear = tag.GetInt("guardGear");
+			village.PickTier = tag.GetInt("pickTier");
 			village.Explored = tag.GetIntArray("explored").Chunk(2).Select(p => new Point(p[0], p[1])).ToList();
 			village.Standing = tag.GetInt("standing");
 			village.Day = tag.GetInt("day");
@@ -305,6 +340,8 @@ namespace HearthVale.Common.Villages
 				village.Causeway = Causeway.Load(tag.GetCompound("causeway"));
 			village.CausewayOpened = tag.GetBool("causewayOpened");
 			village.Heralded = tag.GetList<string>("heralded").ToList();
+			village.RestedOn = tag.GetInt("restedOn");
+			village.Weary = tag.GetBool("weary");
 			village.EnsureGuard();
 			return village;
 		}

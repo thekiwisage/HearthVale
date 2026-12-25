@@ -29,11 +29,17 @@ namespace HearthVale.Common.Commands
 			caller.Reply($"Standing: {village.Standing} ({Reputation.RankName(Reputation.RankOf(village))})");
 			caller.Reply("Stock: " + string.Join(", ", Enum.GetValues<Good>().Select(g => $"{village[g]} {g.ToString().ToLower()} (about +{Economy.DailyYield(village, g):0} a day)")));
 
-			caller.Reply($"Ore brought home: {village.Ore}. Adventurers' gear: level {village.Gear + 1} of 5.");
+			caller.Reply($"Ore brought home: {village.Ore}. Adventurers' gear: level {village.Gear + 1} of 5. Guards' gear: level {village.GuardGear + 1} of 5. Quarriers use: {Lang.GetItemNameValue(Outfitting.Pickaxe(village))}.");
+			if (Outfitting.FirstNeed(village) is { Length: > 0 } need)
+				caller.Reply($"To make next: {need}.");
 			foreach (Quarry quarry in village.Quarries)
 				caller.Reply($"Quarry at x={quarry.Mouth.X}: {quarry.Depth} deep{(quarry.Arrived ? ", down to the underworld" : quarry.Exhausted ? ", closed" : "")}.");
 			if (village.Causeway is Causeway causeway)
 				caller.Reply($"Underworld floor: x={causeway.Left} to {causeway.Right}, {(causeway.NextColumn(village) is int column ? $"being laid at x={column}" : "finished")}.");
+			if (village.IsRecovering)
+				caller.Reply($"Resting after {(village.Weary ? "a hard fight" : "a victory")}. Ready for another boss in {village.RestedOn - village.Day} day(s).");
+			if (village.Quarries.Count == 0 && village.Villagers.Any(v => v.Profession == Profession.Quarrier))
+				caller.Reply("No quarry yet: looking for open, level ground.");
 			if (BossHunt.Ready(village) is { Count: > 0 } ready)
 				caller.Reply($"Prepared to challenge: {string.Join(", ", ready.Select(b => b.Name))}.");
 
@@ -42,6 +48,9 @@ namespace HearthVale.Common.Commands
 				: village.NoRoom ? $"no room found for the {plan.Key} yet"
 				: $"saving {plan.Wood} wood and {plan.Stone} stone for the {plan.Key}";
 			caller.Reply($"Buildings: {string.Join(", ", village.Buildings.Where(b => b.Complete).Select(b => b.Plan))}. Now: {next}.");
+
+			foreach (string notice in Obstructions.Texts)
+				caller.Reply(notice);
 
 			foreach (VillagerRecord v in village.Villagers) {
 				NPC npc = VillageSystem.FindNpc(v.Id);

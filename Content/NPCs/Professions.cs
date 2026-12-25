@@ -221,7 +221,12 @@ namespace HearthVale.Content.NPCs
 
 		private int soil;
 
-		protected override Weapon Melee => new(ItemID.IronPickaxe, 22, 35);
+		protected override Weapon Melee => new(Outfitting.Pickaxe(VillageSystem.Village), 22, 35);
+
+		private Quarry OwnQuarry => VillageSystem.Village?.Quarries.Find(q => !q.Exhausted && q.Digger == VillagerId);
+
+		public override string DescribeActivity() => Activity == Activity.Working && OwnQuarry is { HardRock: > 0 }
+			? VillageSystem.Text("Activities.NeedsPickaxe", Outfitting.Need(VillageSystem.Village, Outfit.Pickaxe)) : base.DescribeActivity();
 
 		protected override bool IsGatherer => true;
 
@@ -249,9 +254,10 @@ namespace HearthVale.Content.NPCs
 				if (quarry != null)
 					village.Quarries.Add(quarry);
 			}
-			if (quarry?.NextBlock(village) is Point block)
+			Point? next = quarry?.NextBlock(village);
+			if (next is Point block && !Outfitting.IsStopped(village, quarry, block))
 				return Dig(village, quarry, block);
-			if (quarry is { Arrived: true } && village.Causeway is Causeway causeway && causeway.Covers(quarry.FootColumn)) {
+			if (next == null && quarry is { Arrived: true } && village.Causeway is Causeway causeway && causeway.Covers(quarry.FootColumn)) {
 				if (!village.CausewayOpened && causeway.IsWalkable(village)) {
 					village.CausewayOpened = true;
 					VillageSystem.Announce("Village.CausewayDone");
@@ -260,7 +266,7 @@ namespace HearthVale.Content.NPCs
 					return LayFloor(village, quarry, causeway, column);
 			}
 
-			// Nowhere to dig: dress loose stone at the lodge instead.
+			// Nowhere to dig, or nothing to dig it with: dress loose stone at the lodge instead.
 			return new Job { Place = Middle(VillageSystem.HomeOf(record).Area), Ticks = StoneTicks * 2, Strike = () => { }, Finish = () => Carry(Good.Stone, 1) };
 		}
 
@@ -271,7 +277,10 @@ namespace HearthVale.Content.NPCs
 			Target = new Point(column, causeway.RowAt(column)),
 			Ticks = FloorTicks,
 			Strike = () => { },
-			Finish = () => causeway.Work(village, column, apply: true)
+			Finish = () => {
+				causeway.Work(village, column, apply: true);
+				Obstructions.Report(village, "Causeway", VillageSystem.Text("Village.TheCauseway"), new Rectangle(column, causeway.RowAt(column) - 3, 1, 3), solidOnly: true);
+			}
 		};
 
 		private Job Dig(VillageState village, Quarry quarry, Point block)
@@ -335,8 +344,10 @@ namespace HearthVale.Content.NPCs
 	/// <summary>Watches over the village with a bow for distant monsters and a sword for near ones, and stands guard outside at night.</summary>
 	public class Guard : Villager
 	{
-		protected override Weapon Melee => new(ModContent.ItemType<ArmingSword>(), 26, 35);
-		protected override Weapon? Bow => new(ItemID.IronBow, 16, 50);
+		private static int Gear => VillageSystem.Village?.GuardGear ?? 0;
+
+		protected override Weapon Melee => Gear == 0 ? new(ModContent.ItemType<ArmingSword>(), 26, 35) : new(Outfitting.Sword(Gear), new[] { 26, 30, 36, 44, 56 }[Gear], 32);
+		protected override Weapon? Bow => new(Outfitting.Bow(Gear), new[] { 16, 21, 27, 34, 45 }[Gear], 50 - Gear * 3);
 		protected override int Sight => 35;
 		protected override bool KeepsWatch => true;
 		protected override int RestTime => 120;
@@ -346,6 +357,7 @@ namespace HearthVale.Content.NPCs
 		// Leaves their post for a boss on village land, but goes no further than that.
 		protected override bool HasPlans(VillageState village)
 		{
+			NPC.defense = 25 + Gear * 4;
 			bool isNeeded = village.Standing >= 0 && IsBossAbout();
 			if (IsFollowing && !(isNeeded && IsOnVillageLand(village, Main.player[Leader]))) {
 				Dismiss(village);
@@ -451,6 +463,9 @@ namespace HearthVale.Content.NPCs
 		protected override Weapon Melee => new(ItemID.LeadHammer, 20, 50);
 
 		protected override bool Collects(Item item) => item.createTile == TileID.MetalBars;
+
+		public override string GetChat() => VillageSystem.Village is VillageState village && Outfitting.FirstNeed(village) is { Length: > 0 } need
+			? $"{base.GetChat()}\n\n{VillageSystem.Text("Village.SmithNeeds", need)}" : base.GetChat();
 
 		protected override Job FindJob(VillageState village, VillagerRecord record) =>
 			new() { Place = Middle(VillageSystem.HomeOf(record).Area), Ticks = 1800, Strike = () => SoundEngine.PlaySound(SoundID.Item37 with { Volume = 0.4f }, NPC.Center) };

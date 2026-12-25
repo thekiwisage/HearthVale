@@ -104,11 +104,32 @@ Village: {
 	Enlarging: Hearthvale is adding a second storey to the {0}.
 	Excavating: Hearthvale is digging a cellar beneath the {0}.
 	Returned: "{0} is back from the caves with {1}"
-	BetterGear: The smith has forged better weapons for the adventurers. They will go deeper now.
+	IslandTrip: "{0} has enough rope to reach a floating island, and is off to see what is up there."
+	Equipped: "{0} has found something worth keeping: {1}"
+	Kit: Carrying: {0}
+	ForgedPickaxe: The village has forged a {0} for its quarriers.
+	ForgedGuards: The village has forged better arms for its guards, down to the last {0}.
+	ForgedAdventurers: The village has forged better arms for its adventurers, down to the last {0}. They will go deeper now.
+	NeedsPickaxe: The quarry has struck {0}, too hard for the {1}. To go on, the quarriers need this: {2}.
+	HardRock: hard rock
+	Need: "{0} ({1} of {2} {3})"
+	SmithNeeds: Next on the anvil: {0}. The adventurers will look for what the quarry does not turn up.
 	Rally: "{0} is coming to fight beside you!"
 	Joined: Lead on. I will keep up.
 	Dismissed: Until next time, then. I will see myself home.
 	WillNotJoin: I only fight beside friends of Hearthvale. Help the reeve first, and then ask me again.
+	BlockedBuild: One of your blocks is in the way of the {0}: {1}. We will leave it alone, so please move it if you can.
+	BlockedRoad: One of your blocks is cutting off the road to the {0}: {1}. We will leave it alone, so please move it if you can.
+	BlockedTravel: "{0} cannot get past one of your blocks: {1}."
+	BlockedQuarry: One of your blocks is stopping the digging at the {0}: {1}. We will come back to it if you move it.
+	BlockedQuarrySite: We have nowhere to dig a {0}, because something you planted or placed is on the best spot: {1}. Please clear it if you can. Meanwhile we will look further away.
+	BlockedCauseway: One of your blocks is in the way on the {0}: {1}.
+	TheQuarry: quarry
+	TheCauseway: underworld floor
+	LeftOfHall: "{0} tiles left of the hall"
+	RightOfHall: "{0} tiles right of the hall"
+	Up: "{0} up"
+	Down: "{0} down"
 	ReachedUnderworld: The quarriers have broken through to the underworld. They will lay a floor above the lava.
 	CausewayDone: The quarriers have finished the underworld floor. The quarry stairs will take you down to it.
 	Prepared: The Normans are prepared to challenge {0}. {1}
@@ -116,10 +137,14 @@ Village: {
 	ChallengeWhen: We are prepared to challenge {0}. {1}
 	AlreadyFighting: One monster at a time!
 	BossBeaten: The Normans will sing of the day {0} fell.
-	BossEscaped: "{0} got away. The Normans are still willing to try again."
+	BossEscaped: "{0} got the better of us. The Normans are weary and need {1} days of rest before another challenge."
+	Weary: We are still weary from the last fight. Give us {0} more days of rest.
+	Recovering: We are still seeing to our wounds and singing about the last fight. Ask again in {0} days.
+	Rested: The Normans are rested and ready for another challenge.
+	WouldRematch: We would also face these again: {0}.
 	NoBosses: There is nothing left in this world that we would need your help to fight.
 	NotReadyStanding: Why would we risk our lives for you? Make things right with the reeve first.
-	NotReadyGear: We mean to face {0} next, but we need better weapons. We have level {2} and want level {1}. More ore from the caves would do it.
+	NotReadyGear: We mean to face {0} next, but we need better weapons. We have level {2} and want level {1}. Next we need this: {5}.
 	NotReadyFighters: We mean to face {0} next, but we are too few. {4} of us are fit to go, and it wants {3}. Help the village grow.
 	NotReadyCauseway: We mean to face {0} next, but not over open lava. Give the quarriers time to reach the underworld and lay a floor there.
 	HornGiven: Take this horn. Sound it when the time is right, and we will come to you wherever you are.
@@ -322,6 +347,9 @@ Quests: {
 Activities: {
 	Idle: (Nothing needs doing just now.)
 	Resting: (I am taking a break.)
+	Climbing: (I am off to a floating island. Do not look down.)
+	NeedsPickaxe: (The rock is too hard for this pickaxe, so I am dressing stone. I need this: {0}.)
+	Seeking: (I am exploring, and looking for {0}.)
 	Collecting: (I saw something useful on the ground. I am going to pick it up.)
 	Hauling: (I am carrying this to the stores.)
 	Fighting: (Not now! There is a monster!)

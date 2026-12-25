@@ -146,8 +146,13 @@ namespace HearthVale.Common.Villages
 		/// <summary>Puts away something that is not one of the village's goods, such as ore. It is lost if there is no room.</summary>
 		public static void Add(VillageState village, int type, int stack)
 		{
-			if (Find(village) is not Building building || village.Shelved == null)
+			if (Find(village) is not Building building || village.Shelved == null || stack <= 0)
 				return;
+			int most = ContentSamples.ItemsByType[type].maxStack;
+			if (stack > most) {
+				Add(village, type, stack - most);
+				stack = most;
+			}
 			List<Item> slots = ChestsIn(building).SelectMany(c => c.item).Where(i => i != null).ToList();
 			Item slot = slots.FirstOrDefault(i => i.type == type && i.stack + stack <= i.maxStack && !i.IsAir) ?? slots.FirstOrDefault(i => i.IsAir);
 			if (slot == null)
@@ -159,6 +164,53 @@ namespace HearthVale.Common.Villages
 			slot.stack += stack;
 			village.Shelved[type] = village.Shelved.GetValueOrDefault(type) + stack;
 		}
+
+		/// <summary>True while a player has one of the chests open.</summary>
+		public static bool IsInUse(VillageState village) => Find(village) is Building building && ChestsIn(building).Any(IsOpen);
+
+		/// <summary>How many of an item belong to the village, leaving out what the player has stored.</summary>
+		public static int CountOwn(VillageState village, int type) => Find(village) is not Building building ? 0
+			: Math.Max(0, ItemsIn(ChestsIn(building)).Where(i => i.type == type).Sum(i => i.stack) - village.Credit.GetValueOrDefault(type));
+
+		/// <summary>Uses up some of the village's own items. Returns how many were taken.</summary>
+		public static int Spend(VillageState village, int type, int count)
+		{
+			int total = Math.Min(count, CountOwn(village, type)), left = total;
+			if (total <= 0 || village.Shelved == null)
+				return 0;
+			foreach (Item item in ItemsIn(ChestsIn(Find(village))).Where(i => i.type == type).ToList()) {
+				int taken = Math.Min(left, item.stack);
+				left -= taken;
+				item.stack -= taken;
+				if (item.stack <= 0)
+					item.TurnToAir();
+			}
+			village.Shelved[type] = Math.Max(0, village.Shelved.GetValueOrDefault(type) - total);
+			return total;
+		}
+
+		/// <summary>Uses up items whoever stored them: the village's own first, then what the player left for it. Returns how many were taken.</summary>
+		public static int SpendAny(VillageState village, int type, int count)
+		{
+			int own = Spend(village, type, count), given = Math.Min(count - own, village.Credit.GetValueOrDefault(type));
+			if (given <= 0 || Find(village) is not Building building)
+				return own;
+			int left = given;
+			foreach (Item item in ItemsIn(ChestsIn(building)).Where(i => i.type == type).ToList()) {
+				int taken = Math.Min(left, item.stack);
+				left -= taken;
+				item.stack -= taken;
+				if (item.stack <= 0)
+					item.TurnToAir();
+			}
+			given -= left;
+			village.Credit[type] -= given;
+			village.Shelved[type] = Math.Max(0, village.Shelved.GetValueOrDefault(type) - given);
+			return own + given;
+		}
+
+		/// <summary>Every one of an item in the storehouse, whoever stored it.</summary>
+		public static int CountAll(VillageState village, int type) => CountOwn(village, type) + village.Credit.GetValueOrDefault(type);
 
 		/// <summary>How many matching items the player has stored here.</summary>
 		public static int CountStored(VillageState village, Func<Item, bool> wants) => Stored(village, wants).Sum(s => s.Count);

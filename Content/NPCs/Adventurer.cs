@@ -6,6 +6,7 @@ using HearthVale.Common.Villages;
 using HearthVale.Content.Items;
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.Audio;
 using Terraria.ID;
 using Terraria.ModLoader;
 
@@ -29,19 +30,15 @@ namespace HearthVale.Content.NPCs
 		private const int RopeFrom = 4;
 		private const int RopeClearance = 4;
 		private const int MostRemembered = 12;
+		private const int ProspectingDepth = 80;
 		private const float RetreatBelow = 0.35f;
+		private const int BaseDefense = 28;
 
 		private const float RallyRange = 250 * 16;
 
 		// By how well the village can equip them. See VillageState.Gear.
-		private static readonly Weapon[] Swords = {
-			new(ItemID.IronBroadsword, 22, 32), new(ItemID.SilverBroadsword, 28, 30), new(ItemID.GoldBroadsword, 34, 28),
-			new(ItemID.PlatinumBroadsword, 42, 26), new(ItemID.NightsEdge, 55, 26)
-		};
-		private static readonly Weapon[] Bows = {
-			new(ItemID.IronBow, 16, 45), new(ItemID.SilverBow, 21, 42), new(ItemID.GoldBow, 27, 40),
-			new(ItemID.PlatinumBow, 34, 36), new(ItemID.MoltenFury, 45, 32)
-		};
+		private static readonly (int Damage, int Delay)[] Swords = { (22, 32), (28, 30), (34, 28), (42, 26), (55, 26) };
+		private static readonly (int Damage, int Delay)[] Bows = { (16, 45), (21, 42), (27, 40), (34, 36), (45, 32) };
 		private static readonly int[] DepthLimits = { 70, 120, 190, 280, 400 };
 
 		private Trip trip;
@@ -51,14 +48,42 @@ namespace HearthVale.Content.NPCs
 		private int retryDelay;
 		private int oreFound;
 
+		// What the village sent them to look for, most pressing first, and whether they have come across any.
+		private List<int> wanted = new();
+		private bool foundWanted;
+
+		// Set on a trip to a floating island, which takes rope from the storehouse.
+		private const int LeastRope = 30;
+		private bool isClimbing;
+		private int ropeLeft;
+
+		private const int OpenTime = 60;
+		private int opening;
+
+		/// <summary>True if this trip, or the last one, turned up a chest.</summary>
+		public bool LootedChest { get; private set; }
+
 		private bool isRallied;
 
 		private static int Gear => VillageSystem.Village?.Gear ?? 0;
 
-		protected override Weapon Melee => Swords[Gear];
-		protected override Weapon? Bow => Bows[Gear];
+		protected override Weapon Melee => Improve(new(Outfitting.Sword(Gear), Swords[Gear].Damage, Swords[Gear].Delay), Record?.Blade ?? 0);
+		protected override Weapon? Bow => Improve(new(Outfitting.Bow(Gear), Bows[Gear].Damage, Bows[Gear].Delay), Record?.Bow ?? 0);
+
+		private VillagerRecord Record => VillageSystem.Village?.Find(VillagerId);
+
+		private Finds.Perks perks;
+
+		/// <summary>Swaps in a found weapon if it is better, and applies whatever quickens the hand.</summary>
+		private Weapon Improve(Weapon made, int found)
+		{
+			double better = Finds.Improvement(found, made.Item);
+			Weapon weapon = better > 1 ? new Weapon(found, (int)(made.Damage * better), made.Delay) : made;
+			return weapon with { Delay = (int)(weapon.Delay * (1 - perks.Haste)) };
+		}
 		protected override int Sight => IsFollowing ? 50 : 28;
-		protected override float CourseSpeed => 2.6f;
+		protected override float CourseSpeed => 2.6f * (1 + perks.Speed);
+		protected override float WalkSpeed => base.WalkSpeed * (1 + perks.Speed);
 		protected override bool IsAway => trip != Trip.None || IsFollowing;
 		protected override int RestTime => 1200;
 
@@ -66,7 +91,7 @@ namespace HearthVale.Content.NPCs
 		{
 			base.SetDefaults();
 			NPC.lifeMax = 600;
-			NPC.defense = 28;
+			NPC.defense = BaseDefense;
 			NPC.knockBackResist = 0.2f;
 			NPC.lavaImmune = true;
 			NPC.buffImmune[BuffID.OnFire] = true;
@@ -92,18 +117,36 @@ namespace HearthVale.Content.NPCs
 		{
 			retryDelay = RetryDelay;
 			var feet = new Point((int)(NPC.Center.X / 16), (int)((NPC.Bottom.Y - 1) / 16));
-			int depth = DepthLimits[village.Gear];
-			route = CavePaths.Find(village, feet, depth, mayDig: false);
+			wanted = Outfitting.Wanted(village);
+			foundWanted = LootedChest = false;
+			opening = ropeLeft = 0;
+			// A floating island comes before anything else, once there is rope enough to reach it.
+			// Rope the player has stored is taken as meant for this.
+			int rope = Storehouse.CountAll(village, ItemID.Rope);
+			isClimbing = rope >= LeastRope && CavePaths.FindIsland(village, feet, rope, out ropeLeft) is List<Point> climb && (route = climb) != null;
+			if (isClimbing) {
+				Storehouse.SpendAny(village, ItemID.Rope, ropeLeft);
+				VillageSystem.Announce("Village.IslandTrip", NPC.GivenName);
+				Depart(village);
+				return;
+			}
+			int depth = DepthLimits[village.Gear] + (wanted.Count > 0 ? ProspectingDepth : 0);
+			route = wanted.FirstOrDefault() == ItemID.Hellstone ? CavePaths.Find(village, feet, Main.maxTilesY, mayDig: false, wanted, toUnderworld: true) : null;
+			route ??= CavePaths.Find(village, feet, depth, mayDig: false, wanted);
 			if (route == null && village.Explored.Count > 0) {
 				// Everything within reach has been seen, so go back to the oldest places.
 				village.Explored.RemoveRange(0, (village.Explored.Count + 1) / 2);
-				route = CavePaths.Find(village, feet, depth, mayDig: false);
+				route = CavePaths.Find(village, feet, depth, mayDig: false, wanted);
 			}
 			// Sink a well only when there is no other way down.
 			if (route == null && village.Explored.Count == 0)
 				route = CavePaths.Find(village, feet, depth, mayDig: true);
-			if (route == null)
-				return;
+			if (route != null)
+				Depart(village);
+		}
+
+		private void Depart(VillageState village)
+		{
 			trip = Trip.Out;
 			tripTicks = oreFound = 0;
 			// Mark it at once, so that nobody else heads for the same place.
@@ -113,12 +156,26 @@ namespace HearthVale.Content.NPCs
 			Follow(route.Select(Feet).ToList());
 		}
 
+#if DEBUG
+		public void SetOutForTest(VillageState village)
+		{
+			LeaveCourse();
+			StopWork();
+			SetOut(village);
+		}
+#endif
+
 		private static Vector2 Feet(Point p) => new(p.X * 16 + 8, (p.Y + 1) * 16);
 
 		protected override void DoJob(VillageState village) => retryDelay--;
 
 		protected override bool HasPlans(VillageState village)
 		{
+			perks = Finds.Total(Record?.Worn ?? new());
+			NPC.defense = BaseDefense + village.Gear * 4 + perks.Defense;
+			NPC.knockBackResist = perks.Sturdy ? 0 : 0.2f;
+			if (perks.Healing > 0 && Main.GameUpdateCount % 60 == 0)
+				NPC.life = Math.Min(NPC.life + perks.Healing * 2, NPC.lifeMax);
 			Rally(village);
 			if (IsFollowing)
 				return GoWithLeader(village);
@@ -162,7 +219,22 @@ namespace HearthVale.Content.NPCs
 		private bool Mine(VillageState village)
 		{
 			Point here = route[^1];
-			if (CavePaths.OresNear(village, here).OrderBy(o => Math.Abs(o.X - here.X) + Math.Abs(o.Y - here.Y)).Cast<Point?>().FirstOrDefault() is Point ore) {
+			if (IsFull)
+				return false;
+			if (Treasure.All(village).Find(c => CavePaths.IsBeside(here, c)) is Chest chest) {
+				NPC.direction = chest.x * 16 + 16 > NPC.Center.X ? 1 : -1;
+				if (++opening == 1)
+					SoundEngine.PlaySound(SoundID.MenuOpen, NPC.Center);
+				if (opening < OpenTime)
+					return true;
+				opening = 0;
+				List<(int Type, int Stack)> loot = Treasure.Take(village, chest);
+				foreach ((int type, int stack) in loot)
+					Take(type, stack);
+				LootedChest |= loot.Count > 0;
+				return loot.Count > 0;
+			}
+			if (CavePaths.OresNear(village, here).OrderBy(o => wanted.Contains(Ores.ItemFor(Main.tile[o.X, o.Y].TileType)) ? 0 : 1).ThenBy(o => Math.Abs(o.X - here.X) + Math.Abs(o.Y - here.Y)).Cast<Point?>().FirstOrDefault() is Point ore) {
 				ShowWork();
 				if (tripTicks % MineTime == 0) {
 					int item = Ores.ItemFor(Main.tile[ore.X, ore.Y].TileType);
@@ -172,22 +244,39 @@ namespace HearthVale.Content.NPCs
 						return false;
 					Carry(item, 1);
 					oreFound++;
+					foundWanted |= wanted.Contains(item);
 				}
 				return true;
 			}
 
-			if (oreFound > 0 || --searching <= 0) {
+			if (oreFound > 0 || LootedChest || --searching <= 0) {
 				// Even a poor cave has something in it.
-				if (oreFound == 0) {
+				if (oreFound == 0 && !LootedChest) {
 					Carry(Good.Stone, 15);
 					Carry(ItemID.Cobweb, Main.rand.Next(5, 16));
 				}
+				Prospect(here);
 				return false;
 			}
 			if (searching % 40 == 0)
 				ShowWork();
 			return true;
 		}
+
+		/// <summary>Someone who knows what to look for finds a little of it in most places, even where none shows.</summary>
+		private void Prospect(Point here)
+		{
+			if (isClimbing || foundWanted || wanted.Count == 0 || wanted[0] == ItemID.Hellstone && here.Y < Main.UnderworldLayer)
+				return;
+			foundWanted = true;
+			int count = Main.rand.Next(6, 13);
+			Carry(wanted[0], count);
+			oreFound += count;
+		}
+
+		public override string DescribeActivity() => Activity == Activity.Exploring && isClimbing ? VillageSystem.Text("Activities.Climbing")
+			: Activity == Activity.Exploring && wanted.Count > 0
+			? VillageSystem.Text("Activities.Seeking", Lang.GetItemNameValue(wanted[0])) : base.DescribeActivity();
 
 		private void TurnBack(int from)
 		{
@@ -202,13 +291,38 @@ namespace HearthVale.Content.NPCs
 			LeaveCourse();
 			trip = Trip.None;
 
-			int before = village.Gear;
 			village.Ore += oreFound;
 			if (CarriedList is { Length: > 0 } finds)
 				VillageSystem.Announce("Village.Returned", NPC.GivenName, finds);
-			if (village.Gear > before)
-				VillageSystem.Announce("Village.BetterGear");
+			ChooseKit(village);
+			// Rope that was not needed after all.
+			if (ropeLeft > 0)
+				Carry(ItemID.Rope, ropeLeft);
+			ropeLeft = 0;
+			isClimbing = false;
 			DropEverythingOff();
+		}
+
+		/// <summary>Keeps whatever is better than what they had. The rest goes to the storehouse with everything else.</summary>
+		private void ChooseKit(VillageState village)
+		{
+			if (Record is not VillagerRecord record)
+				return;
+			var before = new[] { record.Blade, record.Bow }.Concat(record.Worn).ToList();
+			List<int> spare = Finds.Outfit(record, village.Gear, TakeSingles());
+			foreach (int type in spare)
+				Take(type, 1);
+			var added = new[] { record.Blade, record.Bow }.Concat(record.Worn).Where(t => t != 0 && !before.Contains(t)).ToList();
+			if (added.Count > 0)
+				VillageSystem.Announce("Village.Equipped", NPC.GivenName, string.Join(" ", added.Select(t => $"[i:{t}]")));
+		}
+
+		public override string GetChat()
+		{
+			if (Record is not VillagerRecord record)
+				return base.GetChat();
+			var kit = new[] { Melee.Item, Bow.Value.Item }.Concat(record.Worn);
+			return $"{base.GetChat()}\n\n{VillageSystem.Text("Village.Kit", string.Join(" ", kit.Select(t => $"[i:{t}]")))}";
 		}
 
 		/// <summary>Hangs ropes down the drops, lays platforms over the gaps and leaves torches along the way, which the player is welcome to use.</summary>
@@ -223,7 +337,7 @@ namespace HearthVale.Content.NPCs
 				return;
 
 			// Lay a platform wherever the way goes straight over a drop.
-			if (i > 0 && i < route.Count - 1 && route[i - 1].Y == here.Y && route[i + 1].Y == here.Y && !CavePaths.HasFloor(here.X, here.Y))
+			if (i > 0 && i < route.Count - 1 && route[i - 1].Y == here.Y && (route[i + 1].Y == here.Y || isClimbing) && !CavePaths.HasFloor(here.X, here.Y))
 				Construction.PlaceFitting(here.X, here.Y + 1, TileID.Platforms);
 			// A quarry has stairs and torches of its own.
 			if (CavePaths.IsInShaft(village, here))
@@ -235,9 +349,18 @@ namespace HearthVale.Content.NPCs
 			while (last < route.Count - 1 && route[last + 1].X == here.X)
 				last++;
 			if (Math.Abs(route[last].Y - route[first].Y) >= RopeFrom)
-				Construction.PlaceFitting(here.X, here.Y, TileID.Rope);
+				HangRope(here);
 			else if (i % TorchSpacing == 0 && CavePaths.IsUnderground(here) && !Main.tile[here.X, here.Y].HasTile)
 				Construction.PlaceFitting(here.X, here.Y, TileID.Torches);
+		}
+
+		private void HangRope(Point here)
+		{
+			if (isClimbing && ropeLeft <= 0 || Main.tile[here.X, here.Y].HasTile && Main.tile[here.X, here.Y].TileType == TileID.Rope)
+				return;
+			Construction.PlaceFitting(here.X, here.Y, TileID.Rope);
+			if (isClimbing && Main.tile[here.X, here.Y].HasTile && Main.tile[here.X, here.Y].TileType == TileID.Rope)
+				ropeLeft--;
 		}
 
 		/// <summary>Joins any player fighting a boss near the village, or anywhere at all if it is one the village set out to challenge.</summary>
@@ -307,7 +430,7 @@ namespace HearthVale.Content.NPCs
 		{
 			Player player = Main.LocalPlayer;
 			string answer = BossHunt.Challenge(village, player);
-			if (BossHunt.Ready(village).Count == 0 || player.HasItem(ModContent.ItemType<WarHorn>()))
+			if (BossHunt.Willing(village).Count == 0 || player.HasItem(ModContent.ItemType<WarHorn>()))
 				return answer;
 			player.QuickSpawnItem(player.GetSource_GiftOrReward(), ModContent.ItemType<WarHorn>());
 			return answer + "\n\n" + VillageSystem.Text("Village.HornGiven");

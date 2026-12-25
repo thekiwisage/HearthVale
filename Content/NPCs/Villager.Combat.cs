@@ -147,16 +147,17 @@ namespace HearthVale.Content.NPCs
 		{
 			// Lead the target a little, and allow for the arrow's drop over long shots.
 			float time = distance / ArrowSpeed;
-			float drop = MathF.Pow(Math.Max(0, time - 15), 2) * 0.05f;
+			bool isGun = ContentSamples.ItemsByType[bow.Item].useAmmo == AmmoID.Bullet;
+			float drop = isGun ? 0 : MathF.Pow(Math.Max(0, time - 15), 2) * 0.05f;
 			Vector2 velocity = NPC.DirectionTo(foe.Center + foe.velocity * time * 0.6f - new Vector2(0, drop)) * ArrowSpeed;
 
 			heldItem = bow.Item;
 			aiming = true;
 			aimRotation = velocity.ToRotation();
 			swingTimer = swingLength = SwingTime;
-			SoundEngine.PlaySound(SoundID.Item5, NPC.Center);
+			SoundEngine.PlaySound(isGun ? SoundID.Item11 : SoundID.Item5, NPC.Center);
 
-			Projectile arrow = Projectile.NewProjectileDirect(NPC.GetSource_FromAI(), NPC.Center, velocity, ProjectileID.WoodenArrowFriendly, ScaledDamage(bow), 3f, Main.myPlayer);
+			Projectile arrow = Projectile.NewProjectileDirect(NPC.GetSource_FromAI(), NPC.Center, velocity, isGun ? ProjectileID.Bullet : ProjectileID.WoodenArrowFriendly, ScaledDamage(bow), 3f, Main.myPlayer);
 			arrow.npcProj = true;
 			arrow.noDropItem = true;
 		}

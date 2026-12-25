@@ -90,15 +90,35 @@ namespace HearthVale.Content.NPCs
 
 		protected void Carry(int item, int count) => pack[item] = pack.GetValueOrDefault(item) + count;
 
+		/// <summary>Takes hold of something, counting it as one of the village's goods if it is one.</summary>
+		protected void Take(int item, int count)
+		{
+			if (Economy.GoodFor(ContentSamples.ItemsByType[item]) is Good good)
+				Carry(good, count * Economy.UnitsPerItem(good));
+			else
+				Carry(item, count);
+		}
+
 		/// <summary>Number of items in their arms.</summary>
 		public int Burden => pack.Values.Sum() + Enum.GetValues<Good>().Sum(g => carried[(int)g] / Economy.UnitsPerItem(g));
+
+		/// <summary>Takes everything out of the pack that does not come in stacks, such as weapons and accessories.</summary>
+		protected List<int> TakeSingles()
+		{
+			var singles = new List<int>();
+			foreach ((int type, int count) in pack.Where(p => ContentSamples.ItemsByType[p.Key].maxStack == 1).ToList()) {
+				singles.AddRange(Enumerable.Repeat(type, count));
+				pack.Remove(type);
+			}
+			return singles;
+		}
 
 		protected bool IsFull => Burden >= Capacity;
 
 		/// <summary>What they are carrying, as chat icons.</summary>
 		protected string CarriedList {
 			get {
-				var items = pack.OrderByDescending(p => p.Value).Take(6).Select(p => (p.Key, p.Value)).ToList();
+				var items = pack.OrderBy(p => ContentSamples.ItemsByType[p.Key].maxStack == 1 ? 0 : 1).ThenByDescending(p => p.Value).Take(6).Select(p => (p.Key, p.Value)).ToList();
 				if (carried[(int)Good.Stone] > 0)
 					items.Add((ItemID.StoneBlock, carried[(int)Good.Stone]));
 				return string.Join(" ", items.Select(i => $"[i/s{i.Item2}:{i.Item1}]"));
@@ -332,7 +352,7 @@ namespace HearthVale.Content.NPCs
 		protected static Rectangle Around(int x, int y) => new(x - 1, y - 6, 3, 10);
 
 		/// <summary>Says what this villager is up to, in their own words.</summary>
-		public string DescribeActivity()
+		public virtual string DescribeActivity()
 		{
 			string key = Activity is Activity.Working or Activity.Traveling ? $"{Activity}.{Name}" : Activity.ToString();
 			return VillageSystem.Text($"Activities.{key}");

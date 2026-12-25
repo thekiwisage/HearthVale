@@ -58,6 +58,8 @@ namespace HearthVale.Common.Villages
 						clock -= TicksPerStep;
 						roadsNeeded = Roads.Grade(village);
 					}
+					if (!roadsNeeded)
+						Obstructions.CheckRoad(village);
 					return;
 				}
 				planningClock += rate;
@@ -120,6 +122,9 @@ namespace HearthVale.Common.Villages
 				if (TryEnlarge(village, building, plan))
 					return;
 				building.CannotGrow = true;
+				int added = plan.Floor - building.Blueprint.Floor;
+				var needed = new Rectangle(building.Area.X, building.Area.Y - added - 1, plan.Width, plan.Height + 1);
+				Obstructions.Report(village, "Build", VillageSystem.BuildingName(plan.Key), needed);
 			}
 
 			foreach (Blueprint plan in village.UnbuiltPlans) {
@@ -195,7 +200,7 @@ namespace HearthVale.Common.Villages
 		}
 
 		/// <summary>Extends the village's land, but never past the spawn point. Returns false once it cannot grow.</summary>
-		private static bool GrowClaim(VillageState village)
+		public static bool GrowClaim(VillageState village)
 		{
 			(int left, int right) = (village.Left, village.Right);
 			int center = village.Hall.Area.Center.X;
@@ -299,6 +304,8 @@ namespace HearthVale.Common.Villages
 						}
 						if (tile.TileType == wanted)
 							Square(x, y);
+						else if (wanted >= 0 && !repairing)
+							Obstructions.Report(village, "Build", VillageSystem.BuildingName(plan.Key), new Rectangle(x, y, 1, 1));
 						continue;
 					}
 					if (wanted < 0 || repairing && !Pay(village, wanted == TileID.GrayBrick))
@@ -345,6 +352,8 @@ namespace HearthVale.Common.Villages
 					return Outcome.Worked;
 				}
 				attempts++;
+				if (!repairing)
+					Obstructions.Report(village, "Build", VillageSystem.BuildingName(plan.Key), new Rectangle(building.Position.X + f.X - 1, building.Position.Y + f.Y - 1, 3, 3));
 			}
 			return attempts > 0 ? Outcome.Blocked : Outcome.Done;
 		}

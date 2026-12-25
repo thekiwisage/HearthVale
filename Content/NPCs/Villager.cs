@@ -25,6 +25,7 @@ namespace HearthVale.Content.NPCs
 		private const int JumpWhenStuckFor = 20;
 		private const int GiveUpWalkingAfter = 900;
 		private const int ClimbAfter = 90;
+		private const int ComplainAfter = 300;
 
 		// Vanilla passive AI states, held in NPC.ai[0].
 		private const float Standing = 0f;
@@ -164,6 +165,11 @@ namespace HearthVale.Content.NPCs
 		private void Travel(VillageState village, Rectangle destination)
 		{
 			MoveToward(destination.Center.X * 16 + 8, chasing: false);
+
+			if (stuckTimer == ComplainAfter) {
+				int front = (int)(NPC.Center.X / 16) + (travelDirection < 0 ? -3 : 0), feet = (int)(NPC.Bottom.Y / 16);
+				Obstructions.Report(village, "Travel", NPC.GivenName, new Rectangle(front, feet - 5, 4, 6), solidOnly: true);
+			}
 
 			if (stuckTimer > 0 && stuckTimer % ClimbAfter == 0 && ClimbBackUp(village))
 				return;

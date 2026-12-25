@@ -43,7 +43,11 @@ namespace HearthVale.Common.Villages
 			if (village == null || WorldGen.gen || Construction.Working)
 				return;
 
-			if (village.PlayerPlaced.Remove(VillageState.Pack(x, y)) || !belongsToVillage)
+			if (village.PlayerPlaced.Remove(VillageState.Pack(x, y))) {
+				Obstructions.OnCleared(village, x, y);
+				return;
+			}
+			if (!belongsToVillage)
 				return;
 
 			// Furniture reports each of its tiles, so count one offence per tick at most.
