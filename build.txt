@@ -1,0 +1,3 @@
+displayName = HearthVale
+author = TheKiwiSage
+version = 0.1
